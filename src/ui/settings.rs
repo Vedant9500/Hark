@@ -56,7 +56,12 @@ const CATEGORIES: &[Category] = &[
         id: "appearance",
         title: "Appearance",
         subtitle: "Opacity, colours, icons, type",
-        icon: "preferences-desktop-theme-symbolic",
+        // Not `preferences-desktop-theme-symbolic`: Papirus/breeze ship no
+        // symbolic variant of that name (only the full-colour icon), so GTK
+        // fell back to colour while every other nav icon stayed monochrome.
+        // The `-global` variant exists as symbolic in breeze (inherited by
+        // Papirus/Papirus-Dark).
+        icon: "preferences-desktop-theme-global-symbolic",
     },
     Category {
         id: "typos",
