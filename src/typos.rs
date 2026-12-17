@@ -236,23 +236,21 @@ impl TypoStore {
             }
         }
 
-        // Launches the alias itself produced must not entrench it: activating
+        // Launches an alias itself produced must not entrench it: activating
         // the injected top row re-runs learning with the same query, which
         // used to increment count monotonically with no escape (audit P2).
-        // Refresh recency (keeps decay honest) but don't count it.
-        let alias_driven = final_norm.as_ref().is_some_and(|f| {
-            seen.contains(f)
-                && self
-                    .lookup(final_query)
-                    .is_some_and(|(id, _)| id == result_id)
-        });
-
+        // Refresh recency (keeps decay honest) but don't count it. This must
+        // be judged per candidate key, not only for the final query: v2
+        // session fragments (e.g. `tes` typed en route to `tex`) bypassed
+        // the guard entirely and their counts inflated without bound — each
+        // inflation also resisted frecency decay longer, so stale fragments
+        // stayed strong for months (observed `tes` at count 11).
         let mut learned_any = false;
         for key in candidates {
             if !should_learn_alias(&key, &title) {
                 continue;
             }
-            let driven = alias_driven && final_norm.as_ref().is_some_and(|f| *f == key);
+            let driven = self.lookup(&key).is_some_and(|(id, _)| id == result_id);
             self.record_alias(&key, result_id, driven);
             learned_any = true;
         }
@@ -778,6 +776,34 @@ mod tests {
         assert!(store.lookup("watss").is_none());
         // The exact-title final query itself is not an alias either.
         assert_eq!(store.len(), 0);
+        store.flush();
+        let _ = fs::remove_file(&store.path);
+    }
+
+    #[test]
+    fn session_fragment_launch_does_not_inflate_count() {
+        // Regression: the alias-driven guard only covered the final query,
+        // so a v2 session fragment (`wats` typed en route to `whats`)
+        // incremented on every such launch — counts inflated without bound
+        // (`tes` reached 11 in the wild) and resisted decay for months.
+        let store = temp_store();
+        store.learn_from_launch("wats", &[], "app:whatsapp.desktop", "WhatsApp");
+        store.learn_from_launch("wats", &[], "app:whatsapp.desktop", "WhatsApp");
+        for _ in 0..5 {
+            store.learn_from_launch(
+                "whats",
+                &["wats".into()],
+                "app:whatsapp.desktop",
+                "WhatsApp",
+            );
+        }
+        let list = store.list();
+        assert_eq!(list.len(), 1, "aliases: {list:?}");
+        assert_eq!(
+            list[0].count, 2,
+            "alias-driven v2 launches must refresh recency, not count"
+        );
+        assert_eq!(store.lookup("wats").map(|(_, b)| b), Some(BOOST_STRONG));
         store.flush();
         let _ = fs::remove_file(&store.path);
     }

@@ -157,7 +157,7 @@ impl UsageStore {
         let Some(e) = g.entries.get(id) else {
             return 0;
         };
-        frecency(e.count, e.last, self.now_clamped())
+        squash_query_boost(frecency(e.count, e.last, self.now_clamped()))
     }
 
     /// Batched `boost` under a single read guard (audit P3 Pass 14): the
@@ -170,7 +170,7 @@ impl UsageStore {
             .map(|id| {
                 g.entries
                     .get(*id)
-                    .map(|e| frecency(e.count, e.last, now))
+                    .map(|e| squash_query_boost(frecency(e.count, e.last, now)))
                     .unwrap_or(0)
             })
             .collect()
@@ -382,6 +382,28 @@ fn salvage_usage_file(s: &str) -> UsageFile {
     out
 }
 
+/// Cap for the per-query frecency boost added to search scores.
+///
+/// Match bands are ~15k apart (exact 50k, prefix 30k, contains 15k, keyword
+/// token 14k — see `providers/apps.rs` / `providers/files/search/rank.rs`).
+/// Raw frecency is unbounded (count × 1000), so a heavily launched item that
+/// squeaks in via the weakest band — e.g. Zed matching `te` only through its
+/// "Text Editor" GenericName, 14.1k + ~397k boost — vaulted over a genuine
+/// prefix hit (Telegram, 30.2k + ~327k). Squashing below the band gap keeps
+/// frecency from crossing bands (even a saturated token hit, 14k+cap, stays
+/// under a bare prefix hit when cap < 15k), while staying above the ~13k
+/// file path-boost stack (depth/high-value/mount/dir) so a heavily used
+/// prefix app can still beat a shallow prefix folder. Monotonic (soft cap),
+/// so ordering by raw frecency is preserved within the cap.
+/// `top()`/pruning keep raw frecency — they rank with no query bands at risk.
+const MAX_QUERY_BOOST: i64 = 14_000;
+
+fn squash_query_boost(raw: i64) -> i64 {
+    // raw = count*1000 clamped (≤1e9) + ≤5000 recency, so raw*9_000 fits i64.
+    let raw = raw.max(0);
+    raw * MAX_QUERY_BOOST / (raw + MAX_QUERY_BOOST)
+}
+
 fn frecency(count: u64, last: u64, now: u64) -> i64 {
     let age = now.saturating_sub(last);
     let recency = if age < 86_400 {
@@ -553,6 +575,32 @@ mod usage_tests {
         let g = loaded.inner.read().unwrap();
         let e = g.entries.get("app:evil").expect("entry kept");
         assert_eq!(e.count, MAX_COUNT, "poisoned count clamped on load");
+    }
+
+    #[test]
+    fn query_boost_capped_and_monotonic() {
+        // Regression: raw frecency (~count×1000) let a heavily used weak
+        // match outrank genuine prefix/exact hits. The query boost must stay
+        // below the ~15k band gap while preserving frecency order.
+        let (store, _dir) = temp_store();
+        for _ in 0..400 {
+            store.record("app:heavy");
+        }
+        for _ in 0..300 {
+            store.record("app:lighter");
+        }
+        store.record("app:once");
+        let heavy = store.boost("app:heavy");
+        let lighter = store.boost("app:lighter");
+        let once = store.boost("app:once");
+        assert!(
+            heavy < MAX_QUERY_BOOST,
+            "boost {heavy} must stay below the band-gap cap {MAX_QUERY_BOOST}"
+        );
+        assert!(
+            heavy > lighter && lighter > once && once > 0,
+            "boost must preserve frecency order: heavy={heavy} lighter={lighter} once={once}"
+        );
     }
 
     #[test]

@@ -342,8 +342,6 @@ impl Engine {
             // Strong translation / definition hit — do not mix in apps/files noise.
         } else if !calc_hit {
             let mut apps = self.apps.search(q);
-            // App score bands: exact 50k, prefix 30k+, contains 15k+, fuzzy often <1k.
-            let app_prefix = apps.iter().any(|r| r.score >= 30_000);
             // Query length policy (audit P3): character count, stated once.
             // Single characters skip fuzzy noise on both sides but still
             // serve exact/prefix indexed names and globs.
@@ -354,9 +352,12 @@ impl Engine {
             let any_apps = !apps.is_empty();
             results.extend(apps);
             if qlen >= 2 {
-                if app_prefix {
-                    // Strong prefix (e.g. "firef" → Firefox) — apps only.
-                } else if any_apps {
+                // Files are always searched alongside apps: they compete in
+                // the same score sort below. Skipping files whenever some
+                // app prefix-matched made folders flicker in/out as typing
+                // flipped that condition (`l` → LiNN, `li` → gone (a
+                // LibreOffice prefix), `lin` → back).
+                if any_apps {
                     // Apps already useful — name-only files (no path fuzzy).
                     results.extend(self.files.search_with(q, false, DeepMode::Skip));
                 } else {
@@ -756,6 +757,8 @@ impl Engine {
         if let Some(mut r) = self.resolve_id(&id) {
             r.score = crate::typos::inject_floor().saturating_add(boost);
             r.score = r.score.saturating_add(self.usage.boost(&r.id));
+            // Same exact-band ceiling as the present-in-results path above.
+            r.score = r.score.min(49_999);
             self.typos.note_resolve(query, true);
             results.push(r);
         } else {
@@ -1681,7 +1684,10 @@ mod engine_search_tests {
     }
 
     #[test]
-    fn app_prefix_owns_query_files_name_only() {
+    fn app_prefix_competes_with_files_by_score() {
+        // Files are searched alongside a prefix-matching app and compete in
+        // the same score sort (previously an app prefix suppressed files
+        // entirely, making folders flicker with query length).
         let te = build_engine(
             &[("firefox.desktop", "Firefox")],
             &[
@@ -1691,23 +1697,79 @@ mod engine_search_tests {
             ],
         );
         let results = te.engine.search("firef");
-        assert_eq!(
-            results[0].title, "Firefox",
-            "strong app prefix wins: {results:?}"
+        assert!(
+            has_app(&results, "Firefox"),
+            "prefix app must surface: {results:?}"
+        );
+        assert!(
+            titles(&results).contains(&"firefox.md"),
+            "prefix file must surface alongside the app: {results:?}"
         );
     }
 
     #[test]
-    fn strong_app_exact_wins_over_folder() {
+    fn exact_app_and_folder_both_surface() {
         let te = build_engine(&[("brave.desktop", "Brave")], &[("/home/u/brave", true)]);
-        // Exact app (50k) beats exact folder (50k) — App kind breaks the tie.
         let results = te.engine.search("brave");
-        let first = results.first().unwrap();
-        assert_eq!(
-            first.title, "Brave",
-            "exact app beats folder at equal score"
+        assert!(has_app(&results, "Brave"), "exact app: {results:?}");
+        assert!(
+            titles(&results).contains(&"brave"),
+            "exact folder alongside app: {results:?}"
         );
-        assert_eq!(first.kind, ResultKind::App);
+    }
+
+    #[test]
+    fn short_query_top_hit_stable_across_lengths() {
+        // Regression (LiNN): at `li` an unrelated app (LibreOffice) prefix-
+        // matches and a heavily used app (Qt V4L2 test Utility) contains-
+        // matches via "uti**li**ty". Neither may displace the prefix folder
+        // at any typed length.
+        let te = build_engine(
+            &[
+                ("libreoffice.desktop", "LibreOffice"),
+                ("qv4l2.desktop", "Qt V4L2 test Utility"),
+            ],
+            &[("/mnt/data/LiNN", true)],
+        );
+        for _ in 0..400 {
+            te.engine.record_usage("app:qv4l2.desktop");
+        }
+        for q in ["l", "li", "lin"] {
+            let results = te.engine.search(q);
+            assert_eq!(
+                results.first().map(|r| r.title.as_str()),
+                Some("LiNN"),
+                "top hit for {q:?} must stay LiNN: {results:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn heavily_used_token_match_cannot_outrank_prefix_app() {
+        // Regression (Zed vs Telegram): Zed matches `te` only via a keyword
+        // token (band ~14k) but carries the highest launch count. The capped
+        // frecency boost must not let it vault over Telegram's prefix band.
+        let te = build_engine(
+            &[
+                ("org.telegram.desktop", "Telegram"),
+                ("zed-texteditor.desktop", "Zed"),
+            ],
+            &[],
+        );
+        for _ in 0..400 {
+            te.engine.record_usage("app:zed-texteditor.desktop");
+        }
+        for _ in 0..300 {
+            te.engine.record_usage("app:org.telegram.desktop");
+        }
+        for q in ["t", "te"] {
+            let results = te.engine.search(q);
+            assert_eq!(
+                results.first().map(|r| r.title.as_str()),
+                Some("Telegram"),
+                "top hit for {q:?} must stay Telegram: {results:?}"
+            );
+        }
     }
 
     #[test]
@@ -1736,6 +1798,31 @@ mod engine_search_tests {
         assert!(
             has_app(&results, "Firefox"),
             "typo alias must surface Firefox for ff: {results:?}"
+        );
+    }
+
+    #[test]
+    fn injected_alias_capped_below_exact_band() {
+        // Regression: the inject path added the alias boost + (then
+        // unbounded) usage frecency with no ceiling, so a heavily used
+        // alias target could outrank a genuine exact match — the very
+        // thing the present-in-results path already capped at 49,999.
+        let te = build_engine(
+            &[("firefox.desktop", "Firefox"), ("chrome.desktop", "Chrome")],
+            &[],
+        );
+        te.engine
+            .add_typo_alias("firefow", "Firefox")
+            .expect("manual alias");
+        for _ in 0..400 {
+            te.engine.record_usage("app:firefox.desktop");
+        }
+        let results = te.engine.search("firefow");
+        let injected = find(&results, "Firefox").expect("alias target injected");
+        assert!(
+            injected.score <= 49_999,
+            "injected alias score {} must stay below the exact band",
+            injected.score
         );
     }
 
