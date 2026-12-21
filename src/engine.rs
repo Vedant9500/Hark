@@ -379,6 +379,12 @@ impl Engine {
             results.retain(|r| r.kind != ResultKind::App || r.score >= 15_000);
         }
 
+        // Same-name app/file collisions (WhatsApp app vs `whatsapp/`): tie
+        // the app to the file's score so path boosts can't beat it by
+        // default. Frecency (added next) then decides between them, and
+        // the kind tie-break in the sort puts the app first at equal usage.
+        lift_same_named_apps(&mut results);
+
         // One guard for the whole boost loop (audit P3): per-result `boost()`
         // took ~45 read guards per keystroke.
         let boosts = {
@@ -1155,6 +1161,38 @@ fn is_force_files_query(q: &str, files: &FileProvider) -> bool {
     files.is_scoped_query(t)
 }
 
+/// Lift each app to the best score of any file/folder sharing its title
+/// (case-insensitive). Apps score flat bands (exact 50k, prefix 30k+) while
+/// files stack path boosts (dir/depth/high-value/mount ≈ up to 13k) on the
+/// same band, so a same-named file always outranked the app regardless of
+/// launch history. Tying the scores here — before the frecency boost is
+/// added — makes usage decide the collision, with the sort's kind
+/// tie-break preferring the app when usage is equal. Different-named
+/// results are untouched (a prefix folder still beats an unrelated prefix
+/// app on its path boosts, as before).
+fn lift_same_named_apps(results: &mut [SearchResult]) {
+    use std::collections::HashMap;
+    let mut file_best: HashMap<String, i64> = HashMap::new();
+    for r in results.iter() {
+        if matches!(r.kind, ResultKind::File | ResultKind::Folder) {
+            let best = file_best.entry(r.title.to_lowercase()).or_insert(i64::MIN);
+            *best = (*best).max(r.score);
+        }
+    }
+    if file_best.is_empty() {
+        return;
+    }
+    for r in results.iter_mut() {
+        if r.kind == ResultKind::App {
+            if let Some(best) = file_best.get(&r.title.to_lowercase()) {
+                if *best > r.score {
+                    r.score = *best;
+                }
+            }
+        }
+    }
+}
+
 fn kind_rank(k: ResultKind) -> u8 {
     match k {
         ResultKind::Calc | ResultKind::Conversion => 0,
@@ -1715,6 +1753,65 @@ mod engine_search_tests {
         assert!(
             titles(&results).contains(&"brave"),
             "exact folder alongside app: {results:?}"
+        );
+    }
+
+    #[test]
+    fn same_named_app_beats_folder_when_neither_used() {
+        // Regression: an exact file stacks path boosts (dir/depth/high-value/
+        // slash-prefix, ~10k here) on the same 50k exact band an app gets
+        // flat, so the folder always won a WhatsApp-style name collision.
+        // Apps come first when usage is equal — at every typed length.
+        let te = build_engine(
+            &[("whatsapp.desktop", "WhatsApp")],
+            &[("/home/u/whatsapp", true)],
+        );
+        for q in ["what", "whatsapp"] {
+            let results = te.engine.search(q);
+            assert_eq!(
+                first_kind(&results),
+                Some(ResultKind::App),
+                "app must win the name collision for {q:?}: {results:?}"
+            );
+            assert!(
+                titles(&results).contains(&"whatsapp"),
+                "folder must still surface for {q:?}: {results:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn same_name_collision_follows_frequency() {
+        // The more-often-opened side of a same-name pair wins, whichever
+        // kind it is — path boosts must not outweigh actual usage.
+        let te = build_engine(
+            &[("whatsapp.desktop", "WhatsApp")],
+            &[("/home/u/whatsapp", true)],
+        );
+        te.engine.record_usage("app:whatsapp.desktop");
+        for _ in 0..3 {
+            te.engine.record_usage("path:/home/u/whatsapp");
+        }
+        let results = te.engine.search("whatsapp");
+        assert_eq!(
+            first_kind(&results),
+            Some(ResultKind::Folder),
+            "more-used folder must outrank the app: {results:?}"
+        );
+
+        let te = build_engine(
+            &[("whatsapp.desktop", "WhatsApp")],
+            &[("/home/u/whatsapp", true)],
+        );
+        for _ in 0..3 {
+            te.engine.record_usage("app:whatsapp.desktop");
+        }
+        te.engine.record_usage("path:/home/u/whatsapp");
+        let results = te.engine.search("whatsapp");
+        assert_eq!(
+            first_kind(&results),
+            Some(ResultKind::App),
+            "more-used app must outrank the folder: {results:?}"
         );
     }
 
