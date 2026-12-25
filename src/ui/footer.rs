@@ -67,9 +67,10 @@ pub(crate) fn update_footer(
 }
 
 pub(crate) fn settings_circle_button() -> Button {
-    let icon = gtk::Image::from_icon_name("open-menu-symbolic");
-    icon.set_pixel_size(14);
+    let icon = Label::new(Some("≡"));
     icon.add_css_class("hark-menu-circle-icon");
+    icon.set_valign(gtk::Align::Center);
+    icon.set_halign(gtk::Align::Center);
 
     let btn = Button::new();
     btn.add_css_class("hark-menu-circle");
@@ -77,7 +78,7 @@ pub(crate) fn settings_circle_button() -> Button {
     btn.set_child(Some(&icon));
     btn.set_tooltip_text(Some("Settings (Ctrl ,)"));
     btn.set_halign(gtk::Align::Start);
-    btn.set_valign(gtk::Align::Center);
+    btn.set_valign(gtk::Align::End);
     btn
 }
 

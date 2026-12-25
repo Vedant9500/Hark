@@ -336,7 +336,7 @@ impl Launcher {
             .hscrollbar_policy(PolicyType::Never)
             .vscrollbar_policy(PolicyType::External)
             .min_content_height(260)
-            .max_content_height(320)
+            .max_content_height(426)
             .propagate_natural_height(true)
             .hexpand(true)
             .vexpand(true)
@@ -380,8 +380,10 @@ impl Launcher {
         list_overlay.add_overlay(&results_fade_bottom);
 
         {
-            scroll.vadjustment().connect_value_changed(move |adj| {
-                const FADE_PX: f64 = 24.0;
+            let fade_top = results_fade_top.clone();
+            let fade_bottom = results_fade_bottom.clone();
+            let update_fades = Rc::new(move |adj: &gtk::Adjustment| {
+                const FADE_PX: f64 = 28.0;
                 let value = adj.value();
                 let max = (adj.upper() - adj.page_size()).max(0.0);
                 let (top, bottom) = if max <= 1.0 {
@@ -392,9 +394,14 @@ impl Launcher {
                         ((max - value) / FADE_PX).clamp(0.0, 1.0),
                     )
                 };
-                results_fade_top.set_opacity(top);
-                results_fade_bottom.set_opacity(bottom);
+                fade_top.set_opacity(top);
+                fade_bottom.set_opacity(bottom);
             });
+            let adj = scroll.vadjustment();
+            let u1 = update_fades.clone();
+            adj.connect_value_changed(move |a| u1(a));
+            let u2 = update_fades;
+            adj.connect_changed(move |a| u2(a));
         }
 
         let empty = Label::new(Some("Type to search apps, files, math, or conversions"));
@@ -435,20 +442,19 @@ impl Launcher {
         let footer_sep = gtk::Separator::new(Orientation::Horizontal);
         footer_sep.add_css_class("hark-sep");
 
-        // Tinycast floating footer: circular menu button (left) · floating capsule pill (right).
-        let footer = GtkBox::new(Orientation::Horizontal, 0);
-        footer.add_css_class("hark-footer");
-        footer.set_hexpand(true);
-
+        // Tinycast floating overlay controls: no full-width footer box/strip!
+        // Results scroll all the way to the bottom edge behind the floating
+        // pills, dissolving smoothly beneath them.
         let settings_chip = settings_circle_button();
-
-        let spacer = GtkBox::new(Orientation::Horizontal, 0);
-        spacer.set_hexpand(true);
+        settings_chip.set_margin_start(12);
+        settings_chip.set_margin_bottom(10);
 
         let footer_pill = GtkBox::new(Orientation::Horizontal, 2);
         footer_pill.add_css_class("hark-footer-pill");
         footer_pill.set_halign(gtk::Align::End);
-        footer_pill.set_valign(gtk::Align::Center);
+        footer_pill.set_valign(gtk::Align::End);
+        footer_pill.set_margin_end(12);
+        footer_pill.set_margin_bottom(10);
 
         let primary = GtkBox::new(Orientation::Horizontal, 6);
         primary.add_css_class("hark-footer-primary");
@@ -476,14 +482,21 @@ impl Launcher {
         footer_pill.append(&right_div);
         footer_pill.append(&actions_chip);
 
-        footer.append(&settings_chip);
-        footer.append(&spacer);
-        footer.append(&footer_pill);
+        // Content overlay holds the full-bleed scrolling body with the
+        // floating controls anchored directly over its bottom corners.
+        // `min-height: 54px` ensures compact idle mode still clears the pills.
+        let content_overlay = gtk::Overlay::new();
+        content_overlay.add_css_class("hark-content-overlay");
+        content_overlay.set_hexpand(true);
+        content_overlay.set_vexpand(true);
+        content_overlay.set_child(Some(&body_revealer));
+        content_overlay.add_overlay(&settings_chip);
+        content_overlay.add_overlay(&footer_pill);
 
         search_view.append(&header);
-        search_view.append(&body_revealer);
-        search_view.append(&footer_sep);
-        search_view.append(&footer);
+        search_view.append(&content_overlay);
+        // Keep footer_sep detached/hidden (no bottom dividing bar).
+        footer_sep.set_visible(false);
 
         // App-side resize tween for compact↔expanded (see size_anim module).
         // Declared before the initial layout call below.
@@ -525,6 +538,7 @@ impl Launcher {
         // so row.index() stays 1:1 with `results` indices.
         {
             let results = results.clone();
+            let search_hdr = search.clone();
             list.set_header_func(move |row, before| {
                 let Ok(rs) = results.try_borrow() else {
                     row.set_header(Option::<&gtk::Widget>::None);
@@ -535,20 +549,11 @@ impl Launcher {
                     row.set_header(Option::<&gtk::Widget>::None);
                     return;
                 }
-                let conv = is_conv_set(&rs);
-                let title = section_title_for(&rs[idx as usize], idx as usize, conv);
-                let prev_title = before.and_then(|b| {
-                    let bi = b.index();
-                    if bi >= 0 && (bi as usize) < rs.len() {
-                        Some(section_title_for(&rs[bi as usize], bi as usize, conv))
-                    } else {
-                        None
-                    }
-                });
-                if prev_title == Some(title) {
+                let q_empty = search_hdr.text().trim().is_empty();
+                let Some(title) = section_header_at(&rs, idx as usize, q_empty) else {
                     row.set_header(Option::<&gtk::Widget>::None);
                     return;
-                }
+                };
                 let header = Label::new(Some(title));
                 header.add_css_class("hark-section-header");
                 if before.is_none() {
@@ -2790,6 +2795,53 @@ fn chain_is_conversion(q: &str) -> bool {
 // fixing the "list doesn't match next card" confusion.
 
 /// A pure multi-target conversion prediction set (the picker surface).
+fn section_header_at(rs: &[SearchResult], idx: usize, query_empty: bool) -> Option<&'static str> {
+    if rs.is_empty() || idx >= rs.len() {
+        return None;
+    }
+    if query_empty {
+        return (idx == 0).then_some("Suggestions");
+    }
+    let conv = is_conv_set(rs);
+    if conv {
+        return match idx {
+            0 => Some("Calculator"),
+            1 => Some("Other Conversions"),
+            _ => None,
+        };
+    }
+    // Check if the list has interleaved sections (e.g. App, Folder, App):
+    // if so, avoid spamming alternating headers — show one clean "Results"
+    // header above row 0. Otherwise show each section's own header cleanly.
+    let interleaved = {
+        let mut seen = Vec::<&'static str>::new();
+        let mut prev: Option<&'static str> = None;
+        let mut bounce = false;
+        for (i, item) in rs.iter().enumerate() {
+            let s = section_title_for(item, i, false);
+            if Some(s) != prev {
+                if seen.contains(&s) {
+                    bounce = true;
+                    break;
+                }
+                seen.push(s);
+                prev = Some(s);
+            }
+        }
+        bounce
+    };
+    if interleaved {
+        return (idx == 0).then_some("Results");
+    }
+    let cur = section_title_for(&rs[idx], idx, false);
+    if idx == 0 {
+        Some(cur)
+    } else {
+        let prev = section_title_for(&rs[idx - 1], idx - 1, false);
+        (cur != prev).then_some(cur)
+    }
+}
+
 fn section_title_for(item: &SearchResult, idx: usize, is_conv: bool) -> &'static str {
     if is_conv {
         return if idx == 0 {
@@ -3117,6 +3169,7 @@ fn refresh_results(
         selected.set(0);
         *results.borrow_mut() = found;
         *prev_query.borrow_mut() = query.to_string();
+        list.invalidate_headers();
 
         if let Some(row) = row_pool.borrow().row_at(0).cloned() {
             suppress_select.set(true);
@@ -3615,6 +3668,7 @@ fn apply_translate_hits(
         .unwrap_or(0);
     selected.set(new_sel);
     *results.borrow_mut() = out;
+    list.invalidate_headers();
 
     if let Some(row) = row_pool.borrow().row_at(new_sel).cloned() {
         suppress_select.set(true);
@@ -3682,6 +3736,7 @@ fn apply_define_hits(
         .unwrap_or(0);
     selected.set(new_sel);
     *results.borrow_mut() = out;
+    list.invalidate_headers();
 
     if let Some(row) = row_pool.borrow().row_at(new_sel).cloned() {
         suppress_select.set(true);

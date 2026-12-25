@@ -157,9 +157,11 @@ pub fn render_with_opacity(
         "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.07);"
     };
     let pill_bg = if is_light {
-        "rgba(255, 255, 255, 0.78)"
+        "rgba(255, 255, 255, 0.90)".to_string()
     } else {
-        "rgba(255, 255, 255, 0.075)"
+        // Semi-opaque elevated shell tone so scrolled rows dissolve behind
+        // the floating pill without bleeding through the action text.
+        rgba(&theme.surface_container_high, 0.90)
     };
     let pill_border = if is_light {
         "rgba(0, 0, 0, 0.10)"
@@ -205,8 +207,9 @@ pub fn render_with_opacity(
     let shell_bg = frosted_shell(theme, base, ui.frost);
     // Transparent twin of shell_bg for the scroll-edge fades.
     let shell_bg_clear = rgba(&theme.surface_container, 0.0);
-    // Smooth whisper scrim behind floating header/footer pills.
-    let shell_bg_half = rgba(&theme.surface_container, base * 0.65);
+    // Smooth dissolve behind the floating header/footer pills (zero hard edge).
+    let shell_bg_half = rgba(&theme.surface_container, base * 0.68);
+    let shell_bg_mid = rgba(&theme.surface_container, base * 0.24);
     // Popovers float over results/previews without Hyprland blur — keep them
     // fully opaque. Even 0.94 let result badges ("App"/"Folder") ghost through
     // the menu (no blur to diffuse them, so bleed reads as dirt, not glass).
@@ -323,9 +326,9 @@ window.hark-window .hark-shell > stack > * {{
   min-height: 0;
 }}
 
-/* --- Header / search (Tinycast: flush top, generous optical alignment) --- */
+/* --- Header / search (Tinycast: flush top, exact icon column alignment) --- */
 window.hark-window .hark-header {{
-  padding: 14px 18px 8px 18px;
+  padding: 14px 22px 8px 22px;
   background-color: transparent;
 }}
 
@@ -416,15 +419,19 @@ window.hark-window .hark-sep {{
   opacity: 0;
 }}
 
+window.hark-window .hark-content-overlay {{
+  background-color: transparent;
+  min-height: 54px;
+}}
+
 /* --- Results body --- */
 window.hark-window .hark-body {{
   /* Horizontal 0: the viewport + edge fades span the full window width;
-     rows keep their own 6px side margin so highlights stay inset by design. */
-  padding: 2px 0;
+     rows keep their own side margin so highlights stay inset by design. */
+  padding: 2px 0 0 0;
   background-color: transparent;
-  /* Vicinae 770×480 / Raycast 750×474 → 720×480 (1.50) → body ~390px (480-90).
-     720×405 16:9 too short, 720×540 4:3 too tall. Fits preview 380. */
-  min-height: 390px;
+  /* Full remaining panel height behind floating footer pills (480 - 54 = 426). */
+  min-height: 422px;
   transition: min-height 180ms ease;
 }}
 
@@ -653,7 +660,9 @@ window.hark-window .hark-results {{
   box-shadow: none;
   outline: none;
   margin: 0;
-  padding: 0;
+  /* Extra bottom clearance so the last scrolled row sits cleanly above
+     the floating footer pills. */
+  padding: 0 0 58px 0;
 }}
 
 /* Section headers (Tinycast SectionHeader): quiet grouping labels */
@@ -661,7 +670,7 @@ window.hark-window .hark-section-header {{
   color: {secondary_ink};
   font-size: 12px;
   font-weight: 500;
-  padding: 12px 18px 4px 18px;
+  padding: 10px 22px 4px 22px;
   background-color: transparent;
 }}
 
@@ -869,6 +878,9 @@ window.hark-window .hark-menu-circle:hover {{
 
 window.hark-window .hark-menu-circle-icon {{
   color: {secondary_ink};
+  font-size: 16px;
+  font-weight: 500;
+  padding-bottom: 1px;
 }}
 
 window.hark-window .hark-footer-pill {{
@@ -1293,13 +1305,13 @@ window.hark-window .hark-settings-page-header {{
    from scroll position; 16px / 0.28 head so it cues scroll without reading
    as a shadow bar between search / list / footer. */
 window.hark-window .hark-fade-top {{
-  background-image: linear-gradient(to bottom, {shell_bg_half}, {shell_bg_clear});
-  min-height: 22px;
+  background-image: linear-gradient(to bottom, {shell_bg_half}, {shell_bg_mid} 45%, {shell_bg_clear});
+  min-height: 28px;
 }}
 
 window.hark-window .hark-fade-bottom {{
-  background-image: linear-gradient(to top, {shell_bg_half}, {shell_bg_clear});
-  min-height: 26px;
+  background-image: linear-gradient(to top, {shell_bg_half}, {shell_bg_mid} 48%, {shell_bg_clear});
+  min-height: 76px;
 }}
 
 window.hark-window .hark-settings-body {{
