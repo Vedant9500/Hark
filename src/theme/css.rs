@@ -470,13 +470,13 @@ window.hark-window .hark-list-col {{
 window.hark-window .hark-preview-sep {{
   background-color: {border_soft};
   min-width: 1px;
-  margin: 4px 0;
-  opacity: 0.9;
+  margin: 12px 0;
+  opacity: 0.75;
 }}
 
 window.hark-window .hark-preview {{
   min-width: 280px;
-  padding: 60px 12px 58px 12px;
+  padding: 18px 16px 62px 16px;
   background-color: transparent;
 }}
 
@@ -531,11 +531,49 @@ window.hark-window .hark-preview-meta {{
 }}
 
 window.hark-window .hark-preview-meta-block {{
-  padding: 4px 2px 0 2px;
+  padding: 2px 0 0 0;
+}}
+
+/* Tinycast-style Information key/value inspector table */
+window.hark-window .hark-info-header {{
+  color: {secondary_ink};
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 4px 0 4px 0;
+}}
+
+window.hark-window .hark-info-table {{
+  background-color: transparent;
+}}
+
+window.hark-window .hark-info-table > separator {{
+  background-color: {card_stroke};
+  min-height: 1px;
+  margin: 0;
+}}
+
+window.hark-window .hark-info-row {{
+  padding: 5px 0;
+}}
+
+window.hark-window .hark-info-key {{
+  color: {secondary_ink};
+  font-size: 11.5px;
+  font-weight: 400;
+}}
+
+window.hark-window .hark-info-val {{
+  color: {on_surface};
+  font-size: 11.5px;
+  font-weight: 500;
+  font-feature-settings: "tnum" 1;
 }}
 
 window.hark-window .hark-preview-code-scroll {{
-  background-color: transparent;
+  background-color: {card_fill};
+  border: 1px solid {card_stroke};
+  border-radius: 10px;
+  padding: 4px 0;
 }}
 
 window.hark-window .hark-preview-code {{
@@ -569,7 +607,7 @@ window.hark-window .hark-define {{
   border: none;
   box-shadow: none;
   border-radius: 0;
-  padding: 14px 20px 18px 20px;
+  padding: 8px 22px 24px 22px;
 }}
 
 window.hark-window .hark-define-title {{
@@ -632,9 +670,9 @@ window.hark-window .hark-preview-doc-body selection {{
 
 window.hark-window .hark-preview-picture {{
   border-radius: 10px;
-  background-color: transparent;
+  background-color: {card_fill};
   background-image: none;
-  border: none;
+  border: 1px solid {card_stroke};
   box-shadow: none;
   /* 4:3 frame (248×186 inside 280px panel) */
   min-width: 248px;

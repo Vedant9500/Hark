@@ -578,8 +578,12 @@ impl Launcher {
             let shell_c = shell.clone();
             let size_anim_c = size_anim.clone();
             let search_c = search.clone();
+            let header_c = header.clone();
             let ui_compact_c = ui_compact.clone();
             preview.set_visibility_cb(move |open| {
+                // Keep the search clear `×` anchored to the left column
+                // instead of floating across the right preview pane.
+                header_c.set_margin_end(if open { PREVIEW_WIDTH + 1 } else { 0 });
                 let w = if open {
                     PREVIEW_WINDOW_WIDTH
                 } else {
@@ -2824,6 +2828,11 @@ fn section_header_at(rs: &[SearchResult], idx: usize, query_empty: bool) -> Opti
     if interleaved {
         return (idx == 0).then_some("Results");
     }
+    if idx == 0 && crate::providers::define::is_ok_result(&rs[0]) {
+        // The bold headword + source subtitle already introduce the article;
+        // omit the misleading "Dictionary" eyebrow above Wikipedia summaries.
+        return None;
+    }
     let cur = section_title_for(&rs[idx], idx, false);
     if idx == 0 {
         Some(cur)
@@ -2846,7 +2855,7 @@ fn section_title_for(item: &SearchResult, idx: usize, is_conv: bool) -> &'static
         ResultKind::App => "Applications",
         ResultKind::File | ResultKind::Folder => "Files",
         ResultKind::Command => "Commands",
-        ResultKind::Define => "Dictionary",
+        ResultKind::Define => "Lookup",
         ResultKind::Web => "Web",
     }
 }
