@@ -212,9 +212,8 @@ struct PooledRow {
     subtitle: Label,
     badge: Label,
     drag: PathDragBinding,
-    // conversion layout
+    // conversion layout (Tinycast symmetric lead card)
     conv_root: GtkBox,
-    conv_header: Label,
     conv_left_title: Label,
     conv_left_badge: Label,
     // Right panel crossfader: two identical panels ("a"/"b"), the invisible
@@ -224,6 +223,7 @@ struct PooledRow {
     conv_rb_a: Label,
     conv_rt_b: Label,
     conv_rb_b: Label,
+    conv_freshness: Label,
     /// Pending swap-class cleanup timer (cancelled on re-arm so an older
     /// timer cannot truncate a newer animation).
     swap_timer: std::rc::Rc<RefCell<Option<glib::SourceId>>>,
@@ -467,20 +467,16 @@ impl PooledRow {
         std_root.append(&text);
         std_root.append(&badge);
 
-        // ── conversion card ───────────────────────────────────────────
-        let conv_root = GtkBox::new(Orientation::Vertical, 6);
+        // ── conversion card (Tinycast symmetric centered lead card) ───
+        let conv_root = GtkBox::new(Orientation::Vertical, 4);
         conv_root.add_css_class("hark-conv-card");
         conv_root.set_hexpand(true);
         conv_root.set_vexpand(false);
 
-        let conv_header = Label::new(None);
-        conv_header.add_css_class("hark-conv-header");
-        conv_header.set_halign(gtk::Align::Start);
-        conv_root.append(&conv_header);
-
-        let panels = GtkBox::new(Orientation::Horizontal, 0);
+        let panels = gtk::CenterBox::new();
         panels.add_css_class("hark-conv-panels");
         panels.set_hexpand(true);
+        panels.set_shrink_center_last(false);
 
         let (left, conv_left_title, conv_left_badge) = conv_panel_widgets(true);
         let arrow = Label::new(Some("→"));
@@ -501,10 +497,17 @@ impl PooledRow {
         conv_right.add_named(&right_b, Some("b"));
         conv_right.set_visible_child_name("a");
 
-        panels.append(&left);
-        panels.append(&arrow);
-        panels.append(&conv_right);
+        panels.set_start_widget(Some(&left));
+        panels.set_center_widget(Some(&arrow));
+        panels.set_end_widget(Some(&conv_right));
         conv_root.append(&panels);
+
+        let conv_freshness = Label::new(None);
+        conv_freshness.add_css_class("hark-conv-freshness");
+        conv_freshness.set_halign(gtk::Align::End);
+        conv_freshness.set_xalign(1.0);
+        conv_freshness.set_visible(false);
+        conv_root.append(&conv_freshness);
 
         // ── define article (text-left pane) ─────────────────────────────
         // Plain reading view directly on the shell: no card background, no
@@ -573,7 +576,6 @@ impl PooledRow {
             badge,
             drag,
             conv_root,
-            conv_header,
             conv_left_title,
             conv_left_badge,
             conv_right,
@@ -581,6 +583,7 @@ impl PooledRow {
             conv_rb_a,
             conv_rt_b,
             conv_rb_b,
+            conv_freshness,
             swap_timer: std::rc::Rc::new(RefCell::new(None)),
             badge_kind: ResultKind::File,
             showing_conv: false,
@@ -661,9 +664,11 @@ impl PooledRow {
         if as_card {
             if let Some(conv) = &item.conversion {
                 self.set_mode_conv();
-                self.conv_header.set_text(kind_label(item.kind));
-                self.conv_left_title.set_text(&conv.left_title);
-                self.conv_left_badge.set_text(&conv.left_badge);
+                self.conv_left_title
+                    .set_markup(&calc_syntax_markup(&conv.left_title));
+                let (left_pill, _) = split_badge_freshness(&conv.left_badge);
+                self.conv_left_badge.set_text(left_pill);
+                self.conv_left_badge.set_visible(!left_pill.is_empty());
                 self.set_conv_right(conv, hero_anim);
                 self.drag.set_path(None);
                 self.bound_sig = Some(BoundSig::capture(item, as_card, icon_size, symbolic_icons));
@@ -742,8 +747,17 @@ impl PooledRow {
         } else {
             (&self.conv_rt_a, &self.conv_rb_a)
         };
+        let (right_pill, freshness) = split_badge_freshness(&conv.right_badge);
         t.set_text(&conv.right_title);
-        b.set_text(&conv.right_badge);
+        b.set_text(right_pill);
+        b.set_visible(!right_pill.is_empty());
+        if let Some(note) = freshness {
+            self.conv_freshness.set_text(note);
+            self.conv_freshness.set_visible(true);
+        } else {
+            self.conv_freshness.set_text("");
+            self.conv_freshness.set_visible(false);
+        }
         if should_flip && target_side != cur {
             self.conv_right.set_visible_child_name(target_side);
         }
@@ -782,18 +796,20 @@ fn conv_panel_widgets(is_left: bool) -> (GtkBox, Label, Label) {
     }
     col.set_hexpand(true);
     col.set_halign(gtk::Align::Fill);
+    col.set_valign(gtk::Align::Center);
 
     let t = Label::new(None);
     t.add_css_class("hark-conv-title");
-    t.set_halign(gtk::Align::Start);
-    t.set_xalign(0.0);
+    t.set_halign(gtk::Align::Center);
+    t.set_xalign(0.5);
+    t.set_justify(gtk::Justification::Center);
     if is_left {
         // Long expressions wrap to at most two lines, then ellipsize; the
         // result side stays single-line so the arrow stays visually centered.
         t.set_wrap(true);
         t.set_lines(2);
         t.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        t.set_valign(gtk::Align::Start);
+        t.set_valign(gtk::Align::Center);
     } else {
         t.set_wrap(false);
         t.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -802,11 +818,93 @@ fn conv_panel_widgets(is_left: bool) -> (GtkBox, Label, Label) {
 
     let b = Label::new(None);
     b.add_css_class("hark-conv-badge");
-    b.set_halign(gtk::Align::Start);
+    b.set_halign(gtk::Align::Center);
+    b.set_xalign(0.5);
+    b.set_ellipsize(gtk::pango::EllipsizeMode::End);
 
     col.append(&t);
     col.append(&b);
     (col, t, b)
+}
+
+/// Split `"INR · ECB 2026-12-23"` into `("INR", Some("ECB 2026-12-23"))` so the
+/// unit pill stays calm and metadata moves quietly to the card corner.
+pub(crate) fn split_badge_freshness(badge: &str) -> (&str, Option<&str>) {
+    let trimmed = badge.trim();
+    match trimmed.split_once(" · ") {
+        Some((head, tail)) => {
+            let h = head.trim();
+            let t = tail.trim();
+            (h, (!t.is_empty()).then_some(t))
+        }
+        None => (trimmed, None),
+    }
+}
+
+/// Dim joining connectors in calculator expressions (Tinycast `CalcSyntax`)
+/// so the numbers and units read first. Uses Pango `alpha` so both dark and
+/// light schemes adapt automatically.
+pub(crate) fn calc_syntax_markup(text: &str) -> String {
+    fn is_connector(word: &str, idx: usize, words: &[&str]) -> bool {
+        let lower = word.to_ascii_lowercase();
+        if matches!(
+            lower.as_str(),
+            "to" | "of"
+                | "off"
+                | "on"
+                | "as"
+                | "from"
+                | "ago"
+                | "at"
+                | "tip"
+                | "ratio"
+                | "average"
+                | "avg"
+                | "mean"
+                | "sum"
+                | "total"
+                | "round"
+                | "nearest"
+                | "and"
+                | "is"
+                | "what"
+                | "the"
+                | "next"
+                | "last"
+                | "+"
+                | "-"
+                | "*"
+                | "/"
+                | "×"
+                | "÷"
+                | "^"
+                | "→"
+                | "->"
+                | "="
+                | "mod"
+        ) {
+            return true;
+        }
+        // `in` joins two units (`10 km in mi`), not when it *is* the unit (`10 in in cm`).
+        lower == "in" && idx > 0 && idx + 1 < words.len() && !words[idx + 1].eq_ignore_ascii_case("in")
+    }
+
+    let words: Vec<&str> = text.split(' ').collect();
+    let mut out = String::with_capacity(text.len() + 32);
+    for (idx, word) in words.iter().enumerate() {
+        if idx > 0 {
+            out.push(' ');
+        }
+        let escaped = glib::markup_escape_text(word);
+        if is_connector(word, idx, &words) {
+            out.push_str("<span alpha=\"45%\">");
+            out.push_str(&escaped);
+            out.push_str("</span>");
+        } else {
+            out.push_str(&escaped);
+        }
+    }
+    out
 }
 
 fn add_badge_kind_class(badge: &Label, kind: ResultKind) {
@@ -1245,5 +1343,38 @@ mod highlight_tests {
         assert!(!sig.matches(&base, true, 26, false));
         assert!(!sig.matches(&base, false, 32, false));
         assert!(!sig.matches(&base, false, 26, true));
+    }
+
+    #[test]
+    fn split_badge_freshness_separates_unit_and_note() {
+        use super::split_badge_freshness;
+        assert_eq!(
+            split_badge_freshness("INR · ECB 2026-12-23"),
+            ("INR", Some("ECB 2026-12-23"))
+        );
+        assert_eq!(
+            split_badge_freshness("INR · 1 USD = 90.00 INR · ECB 2026-12-23"),
+            ("INR", Some("1 USD = 90.00 INR · ECB 2026-12-23"))
+        );
+        assert_eq!(split_badge_freshness("Miles"), ("Miles", None));
+    }
+
+    #[test]
+    fn calc_syntax_markup_dims_connectors_and_escapes() {
+        use super::calc_syntax_markup;
+        assert_eq!(
+            calc_syntax_markup("500 km to mi"),
+            "500 km <span alpha=\"45%\">to</span> mi"
+        );
+        assert_eq!(
+            calc_syntax_markup("10 in in cm"),
+            "10 in <span alpha=\"45%\">in</span> cm"
+        );
+        assert_eq!(
+            calc_syntax_markup("24 * 60"),
+            "24 <span alpha=\"45%\">*</span> 60"
+        );
+        assert!(calc_syntax_markup("a < b & c").contains("&lt;"));
+        assert!(calc_syntax_markup("a < b & c").contains("&amp;"));
     }
 }
