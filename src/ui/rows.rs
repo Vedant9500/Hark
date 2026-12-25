@@ -930,7 +930,10 @@ pub(crate) fn calc_syntax_markup(text: &str) -> String {
             return true;
         }
         // `in` joins two units (`10 km in mi`), not when it *is* the unit (`10 in in cm`).
-        lower == "in" && idx > 0 && idx + 1 < words.len() && !words[idx + 1].eq_ignore_ascii_case("in")
+        lower == "in"
+            && idx > 0
+            && idx + 1 < words.len()
+            && !words[idx + 1].eq_ignore_ascii_case("in")
     }
 
     let words: Vec<&str> = text.split(' ').collect();
