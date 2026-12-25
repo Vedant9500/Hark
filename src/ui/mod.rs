@@ -284,10 +284,12 @@ impl Launcher {
         stack.set_transition_type(gtk::StackTransitionType::Crossfade);
         stack.set_transition_duration(120);
 
-        // ========== SEARCH VIEW (Tinycast full-bleed overlay) ==========
-        // Results scroll behind BOTH the floating search bar and floating
-        // bottom pills; edge dissolves melt rows into the shell with zero
-        // hard horizontal cuts anywhere.
+        // ========== SEARCH VIEW (Tinycast full-bleed split overlay) ==========
+        // `list_overlay` wraps the scrolling list, edge dissolves, AND the
+        // floating search bar — so in split mode the search bar (and its `×`
+        // clear button) are physically locked to the left pane and can NEVER
+        // bleed over the preview pane. Only the bottom pills float across the
+        // whole `search_view` overlay.
         let search_view = gtk::Overlay::new();
         search_view.add_css_class("hark-search-view");
         search_view.set_hexpand(true);
@@ -411,6 +413,15 @@ impl Launcher {
         list_col.append(&scroll);
         list_col.append(&empty);
 
+        // Left-pane overlay: list + top/bottom dissolves + floating search bar.
+        // Anchors `header` strictly inside the left column in split mode.
+        let list_overlay = gtk::Overlay::new();
+        list_overlay.set_hexpand(true);
+        list_overlay.set_vexpand(true);
+        list_overlay.set_child(Some(&list_col));
+        list_overlay.add_overlay(&results_fade_top);
+        list_overlay.add_overlay(&header);
+
         // Shared with rows + preview so focus-loss hide is suppressed mid-drag.
         let ignore_focus_loss = Rc::new(Cell::new(false));
         // W3 visibility phase; the is-active and `visible` notify handlers
@@ -428,7 +439,7 @@ impl Launcher {
         // Width geometry is driven by preview visibility (see the visibility
         // callback registered below, after size_anim exists).
 
-        body.append(&list_col);
+        body.append(&list_overlay);
         body.append(preview.separator());
         body.append(preview.widget());
 
@@ -473,16 +484,12 @@ impl Launcher {
         footer_pill.append(&actions_chip);
 
         // Full-bleed stacking order:
-        //   child:  body_revealer (scrolling list fills y=0..height)
-        //   over 1: results_fade_top (under header)
-        //   over 2: results_fade_bottom (under footer pills)
-        //   over 3: header (floating transparent search bar)
-        //   over 4: settings_chip (bottom-left glass circle)
-        //   over 5: footer_pill (bottom-right glass capsule)
+        //   child:  body_revealer ([list_overlay (with header) | sep | preview])
+        //   over 1: results_fade_bottom (under footer pills, full width)
+        //   over 2: settings_chip (bottom-left glass circle)
+        //   over 3: footer_pill (bottom-right glass capsule)
         search_view.set_child(Some(&body_revealer));
-        search_view.add_overlay(&results_fade_top);
         search_view.add_overlay(&results_fade_bottom);
-        search_view.add_overlay(&header);
         search_view.add_overlay(&settings_chip);
         search_view.add_overlay(&footer_pill);
         // Keep header_sep / footer_sep hidden (no dividing bars).
@@ -573,17 +580,16 @@ impl Launcher {
         // from live compact/query state — not the mid-tween request — so a
         // width hop mid-expand can't freeze the height halfway. App-side
         // (compositor anims are no_anim): window+shell step together.
+        // Preview open/close snaps cleanly to the two locked widths (720 ↔
+        // 1061) instead of burning 16 software-Cairo full-buffer reallocations
+        // per frame, keeping preview switching instant like QuickLook.
         {
             let window_c = window.clone();
             let shell_c = shell.clone();
             let size_anim_c = size_anim.clone();
             let search_c = search.clone();
-            let header_c = header.clone();
             let ui_compact_c = ui_compact.clone();
             preview.set_visibility_cb(move |open| {
-                // Keep the search clear `×` anchored to the left column
-                // instead of floating across the right preview pane.
-                header_c.set_margin_end(if open { PREVIEW_WIDTH + 1 } else { 0 });
                 let w = if open {
                     PREVIEW_WINDOW_WIDTH
                 } else {
@@ -594,7 +600,7 @@ impl Launcher {
                 } else {
                     EXPANDED_WINDOW_HEIGHT
                 };
-                size_anim_c.glide(&window_c, &shell_c, w, h);
+                size_anim_c.snap(&window_c, &shell_c, w, h);
             });
         }
         let in_settings = Rc::new(Cell::new(false));

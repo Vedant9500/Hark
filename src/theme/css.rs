@@ -475,8 +475,8 @@ window.hark-window .hark-preview-sep {{
 }}
 
 window.hark-window .hark-preview {{
-  min-width: 280px;
-  padding: 18px 16px 62px 16px;
+  min-width: 340px;
+  padding: 14px 18px 60px 18px;
   background-color: transparent;
 }}
 
@@ -570,16 +570,23 @@ window.hark-window .hark-info-val {{
 }}
 
 window.hark-window .hark-preview-code-scroll {{
-  background-color: {card_fill};
-  border: 1px solid {card_stroke};
-  border-radius: 10px;
-  padding: 4px 0;
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  padding: 0;
 }}
 
-window.hark-window .hark-preview-code {{
+/* Override GtkSourceView Adwaita-dark opaque background + gutter so code &
+   plain text sit directly on the translucent shell like Tinycast. */
+window.hark-window .hark-preview-code,
+window.hark-window .hark-preview-code text,
+window.hark-window .hark-preview-code border,
+window.hark-window .hark-preview-code gutter {{
   font-family: monospace;
   font-size: {preview_code_fs};
   background-color: transparent;
+  background-image: none;
 }}
 
 window.hark-window .hark-preview-code text {{
@@ -670,13 +677,10 @@ window.hark-window .hark-preview-doc-body selection {{
 
 window.hark-window .hark-preview-picture {{
   border-radius: 10px;
-  background-color: {card_fill};
+  background-color: transparent;
   background-image: none;
   border: 1px solid {card_stroke};
   box-shadow: none;
-  /* 4:3 frame (248×186 inside 280px panel) */
-  min-width: 248px;
-  min-height: 186px;
 }}
 
 /* App icons render frameless (no clunky double-bordered box around rounded

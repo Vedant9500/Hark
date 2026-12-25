@@ -34,11 +34,11 @@ const MAX_CODE_LINE_CHARS: usize = 2000;
 const MAX_CODE_LINES: usize = 5000;
 /// Display cap: first N lines shown, each truncated to `MAX_CODE_LINE_CHARS`.
 const DISPLAY_MAX_LINES: usize = 500;
-/// Preview panel width (generous enough for code, text, media & Information rows).
-pub const PREVIEW_WIDTH: i32 = 340;
-/// Image frame inside the panel (4:3).
-const IMAGE_FRAME_WIDTH: i32 = PREVIEW_WIDTH - 32;
-const IMAGE_FRAME_HEIGHT: i32 = IMAGE_FRAME_WIDTH * 3 / 4; // 4:3
+/// Preview panel width (balanced split inside 480px tall panel).
+pub const PREVIEW_WIDTH: i32 = 380;
+/// Image stage inside the panel (16:10 compact stage so Information fits inside 480px).
+const IMAGE_FRAME_WIDTH: i32 = PREVIEW_WIDTH - 36;
+const IMAGE_FRAME_HEIGHT: i32 = 196;
 /// Decode target (≈2× frame for HiDPI). Keeps textures small.
 const DECODE_MAX_PX: i32 = IMAGE_FRAME_WIDTH * 2;
 /// Minimum cached-thumb width served directly. FreeDesktop `large` thumbs are
@@ -228,14 +228,14 @@ impl PreviewPanel {
     pub fn new(drag_session: DragSession, is_light: bool) -> Self {
         let root = GtkBox::new(Orientation::Vertical, 0);
         root.add_css_class("hark-preview");
-        root.set_size_request(PREVIEW_WIDTH, 380);
+        root.set_size_request(PREVIEW_WIDTH, 0);
         root.set_width_request(PREVIEW_WIDTH);
-        root.set_height_request(380);
         root.set_hexpand(false);
         root.set_vexpand(true);
         root.set_halign(Align::Fill);
         root.set_valign(gtk::Align::Fill);
-        // Hidden until a media result is selected.
+        root.set_overflow(gtk::Overflow::Hidden);
+        // Hidden until a previewable result is selected.
         root.set_visible(false);
 
         let sep = gtk::Separator::new(Orientation::Vertical);
@@ -297,29 +297,22 @@ impl PreviewPanel {
         stack.add_named(&icon_view, Some("icon"));
 
         // Image preview
-        let image_view = GtkBox::new(Orientation::Vertical, 8);
+        let image_view = GtkBox::new(Orientation::Vertical, 10);
         image_view.add_css_class("hark-preview-body");
         image_view.set_hexpand(true);
         image_view.set_vexpand(true);
-        // Center the group like the icon view: wide panoramas letterbox in
-        // the fixed 4:3 stage, and top-packing left all the slack at the
-        // bottom so the preview read as "small". No geometry change.
-        image_view.set_valign(Align::Center);
+        image_view.set_valign(Align::Fill);
 
         let picture = Picture::new();
         picture.add_css_class("hark-preview-picture");
-        // ScaleDown, not Contain: large art shrinks to fit, small art stays
-        // native-size centered (never upscaled into a blurry mess). The fixed
-        // 4:3 stage keeps geometry constant; letterbox bands are honest.
         picture.set_content_fit(ContentFit::ScaleDown);
         picture.set_can_shrink(true);
         picture.set_hexpand(true);
         picture.set_vexpand(false);
         picture.set_halign(Align::Fill);
         picture.set_valign(Align::Center);
-        // Fixed 4:3 stage so geometry stays constant across selections;
-        // ScaleDown letterboxes honestly instead of stretching small art.
-        picture.set_size_request(IMAGE_FRAME_WIDTH, IMAGE_FRAME_HEIGHT);
+        picture.set_size_request(-1, IMAGE_FRAME_HEIGHT);
+        picture.set_overflow(gtk::Overflow::Hidden);
 
         let image_title = Label::new(None);
         image_title.add_css_class("hark-preview-title");
@@ -375,25 +368,32 @@ impl PreviewPanel {
         meta_block.append(&image_info_table);
         meta_block.append(&image_caption);
 
+        let image_spacer = GtkBox::new(Orientation::Vertical, 0);
+        image_spacer.set_vexpand(true);
+
         image_view.append(&picture);
+        image_view.append(&image_spacer);
         image_view.append(&meta_block);
         stack.add_named(&image_view, Some("image"));
 
-        // Syntax-highlighted code preview (GtkSourceView 5).
+        // Syntax-highlighted code & plain-text preview (Tinycast-style:
+        // transparent background sitting directly on the shell, no pitch-black
+        // box, clean generous margins).
         let code_view = View::new();
         code_view.add_css_class("hark-preview-code");
-        code_view.set_show_line_numbers(true);
+        code_view.set_show_line_numbers(false);
         code_view.set_editable(false);
         code_view.set_cursor_visible(false);
         code_view.set_monospace(true);
-        code_view.set_wrap_mode(gtk::WrapMode::Char);
+        code_view.set_wrap_mode(gtk::WrapMode::Word);
+        code_view.set_left_margin(2);
+        code_view.set_right_margin(6);
+        code_view.set_top_margin(4);
+        code_view.set_bottom_margin(6);
         code_view.set_hexpand(true);
         code_view.set_vexpand(true);
         if let Ok(buf) = code_view.buffer().downcast::<sourceview5::Buffer>() {
             buf.set_highlight_syntax(true);
-            // Theme-aware syntax colors: pick a built-in scheme matching the
-            // current theme's lightness so dark themes don't show a white
-            // background / dark text from GtkSourceView's default "classic" scheme.
             let mgr = StyleSchemeManager::default();
             let id = if is_light { "Adwaita" } else { "Adwaita-dark" };
             if let Some(scheme) = mgr.scheme(id) {
@@ -404,11 +404,10 @@ impl PreviewPanel {
         let code_scroll = ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .vscrollbar_policy(gtk::PolicyType::Automatic)
-            .propagate_natural_height(true)
-            // Same minimum as the image stage so code/image/icon pages share
-            // one content box — switching kinds must not resize the chrome.
-            .min_content_height(IMAGE_FRAME_HEIGHT)
-            .max_content_height(380)
+            // NEVER propagate natural height: a tall file must scroll inside
+            // the 480px panel instead of exploding the window to 800px.
+            .propagate_natural_height(false)
+            .min_content_height(160)
             .hexpand(true)
             .vexpand(true)
             .build();
@@ -1065,11 +1064,11 @@ impl PreviewPanel {
                     return;
                 };
                 let prose = is_prose_file(&path_check2);
-                view.set_show_line_numbers(!prose);
+                view.set_show_line_numbers(false);
                 view.set_wrap_mode(if prose {
                     gtk::WrapMode::Word
                 } else {
-                    gtk::WrapMode::Char
+                    gtk::WrapMode::WordChar
                 });
                 view.buffer().set_text(&preview.display);
                 if let Ok(buf) = view.buffer().downcast::<sourceview5::Buffer>() {
@@ -2062,10 +2061,16 @@ fn wire_info_table(
         let title = title.clone();
         let dims = dims.clone();
         let meta = meta.clone();
+        let last_vals = Rc::new(RefCell::new((String::new(), String::new(), String::new())));
         Rc::new(move || {
-            let t = title.text();
-            let d = dims.text();
-            let m = meta.text();
+            let t = title.text().to_string();
+            let d = dims.text().to_string();
+            let m = meta.text().to_string();
+            // Skip duplicate rebuilds when title/dims/meta haven't changed.
+            if *last_vals.borrow() == (t.clone(), d.clone(), m.clone()) {
+                return;
+            }
+            *last_vals.borrow_mut() = (t.clone(), d.clone(), m.clone());
             if t.trim().is_empty() {
                 header.set_visible(false);
                 table.set_visible(false);

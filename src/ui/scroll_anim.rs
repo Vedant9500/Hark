@@ -16,10 +16,10 @@ use gtk::Adjustment;
 
 /// Below this distance a glide is imperceptible — snap instead of animating.
 const MIN_GLIDE_PX: f64 = 2.0;
-/// One-row hop duration.
-const GLIDE_MIN_MS: u64 = 180;
+/// One-row hop duration (snappy under software Cairo).
+const GLIDE_MIN_MS: u64 = 90;
 /// Full-page / wrap-around cap.
-const GLIDE_MAX_MS: u64 = 300;
+const GLIDE_MAX_MS: u64 = 150;
 
 /// macOS-style decelerate: fast start, glide to a stop.
 fn ease_out_cubic(t: f64) -> f64 {
@@ -161,7 +161,7 @@ mod tests {
         assert_eq!(glide_duration_ms(1.0, 260.0), 0);
         // One-row hop (~50px on a 260px viewport): snappy, near the floor.
         let hop = glide_duration_ms(50.0, 260.0);
-        assert!((200..=220).contains(&hop), "hop {hop}ms");
+        assert!((95..=115).contains(&hop), "hop {hop}ms");
         // Full page and beyond: capped.
         assert_eq!(glide_duration_ms(260.0, 260.0), GLIDE_MAX_MS);
         assert_eq!(glide_duration_ms(10_000.0, 260.0), GLIDE_MAX_MS);
