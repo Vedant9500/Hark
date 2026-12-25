@@ -17,8 +17,7 @@ use crate::theme::ThemeManager;
 use action_panel::ActionPanel;
 use dnd::DragSession;
 use footer::{
-    action_chip_button, footer_divider, keycap_label, settings_circle_button, update_footer,
-    FooterPrimary,
+    action_chip_button, keycap_label, settings_circle_button, update_footer, FooterPrimary,
 };
 use gio::prelude::*;
 use gio::Cancellable;
@@ -285,8 +284,12 @@ impl Launcher {
         stack.set_transition_type(gtk::StackTransitionType::Crossfade);
         stack.set_transition_duration(120);
 
-        // ========== SEARCH VIEW ==========
-        let search_view = GtkBox::new(Orientation::Vertical, 0);
+        // ========== SEARCH VIEW (Tinycast full-bleed overlay) ==========
+        // Results scroll behind BOTH the floating search bar and floating
+        // bottom pills; edge dissolves melt rows into the shell with zero
+        // hard horizontal cuts anywhere.
+        let search_view = gtk::Overlay::new();
+        search_view.add_css_class("hark-search-view");
         search_view.set_hexpand(true);
         search_view.set_vexpand(true);
         search_view.set_valign(gtk::Align::Fill);
@@ -294,6 +297,8 @@ impl Launcher {
         let header = GtkBox::new(Orientation::Vertical, 0);
         header.add_css_class("hark-header");
         header.set_hexpand(true);
+        header.set_halign(gtk::Align::Fill);
+        header.set_valign(gtk::Align::Start);
 
         let search = Entry::builder()
             .placeholder_text("Search apps, files, calc, currency, or define…")
@@ -336,7 +341,7 @@ impl Launcher {
             .hscrollbar_policy(PolicyType::Never)
             .vscrollbar_policy(PolicyType::External)
             .min_content_height(260)
-            .max_content_height(426)
+            .max_content_height(480)
             .propagate_natural_height(true)
             .hexpand(true)
             .vexpand(true)
@@ -351,21 +356,12 @@ impl Launcher {
         list.set_vexpand(false);
         scroll.set_child(Some(&list));
 
-        // Scroll-edge fades, same as the settings pages: rows glide under a
-        // soft scrim instead of touching the viewport rim. Click-through and
-        // opacity-only, so no layout feedback into the scroll itself.
-        let list_overlay = gtk::Overlay::new();
-        list_overlay.set_hexpand(true);
-        list_overlay.set_vexpand(true);
-        list_overlay.set_child(Some(&scroll));
-
         let results_fade_top = GtkBox::new(Orientation::Horizontal, 0);
         results_fade_top.add_css_class("hark-fade-top");
         results_fade_top.set_halign(gtk::Align::Fill);
         results_fade_top.set_valign(gtk::Align::Start);
         results_fade_top.set_vexpand(false);
         results_fade_top.set_can_target(false);
-        // Full-bleed: spans the complete window width, edge to edge.
         results_fade_top.set_opacity(0.0);
 
         let results_fade_bottom = GtkBox::new(Orientation::Horizontal, 0);
@@ -376,14 +372,11 @@ impl Launcher {
         results_fade_bottom.set_can_target(false);
         results_fade_bottom.set_opacity(0.0);
 
-        list_overlay.add_overlay(&results_fade_top);
-        list_overlay.add_overlay(&results_fade_bottom);
-
         {
             let fade_top = results_fade_top.clone();
             let fade_bottom = results_fade_bottom.clone();
             let update_fades = Rc::new(move |adj: &gtk::Adjustment| {
-                const FADE_PX: f64 = 28.0;
+                const FADE_PX: f64 = 32.0;
                 let value = adj.value();
                 let max = (adj.upper() - adj.page_size()).max(0.0);
                 let (top, bottom) = if max <= 1.0 {
@@ -415,7 +408,7 @@ impl Launcher {
         // steals vertical space under the list.
         empty.set_vexpand(false);
 
-        list_col.append(&list_overlay);
+        list_col.append(&scroll);
         list_col.append(&empty);
 
         // Shared with rows + preview so focus-loss hide is suppressed mid-drag.
@@ -446,15 +439,15 @@ impl Launcher {
         // Results scroll all the way to the bottom edge behind the floating
         // pills, dissolving smoothly beneath them.
         let settings_chip = settings_circle_button();
-        settings_chip.set_margin_start(12);
-        settings_chip.set_margin_bottom(10);
+        settings_chip.set_margin_start(14);
+        settings_chip.set_margin_bottom(12);
 
-        let footer_pill = GtkBox::new(Orientation::Horizontal, 2);
+        let footer_pill = GtkBox::new(Orientation::Horizontal, 6);
         footer_pill.add_css_class("hark-footer-pill");
         footer_pill.set_halign(gtk::Align::End);
         footer_pill.set_valign(gtk::Align::End);
-        footer_pill.set_margin_end(12);
-        footer_pill.set_margin_bottom(10);
+        footer_pill.set_margin_end(14);
+        footer_pill.set_margin_bottom(12);
 
         let primary = GtkBox::new(Orientation::Horizontal, 6);
         primary.add_css_class("hark-footer-primary");
@@ -469,8 +462,6 @@ impl Launcher {
         primary.append(&footer_action.value_chip);
         primary.append(&footer_action.formula_chip);
 
-        let right_div = footer_divider();
-
         let actions_chip = action_chip_button("Actions", "Ctrl K");
         actions_chip.set_halign(gtk::Align::End);
         actions_chip.set_valign(gtk::Align::Center);
@@ -479,23 +470,23 @@ impl Launcher {
         let action_panel = ActionPanel::new(&actions_chip);
 
         footer_pill.append(&primary);
-        footer_pill.append(&right_div);
         footer_pill.append(&actions_chip);
 
-        // Content overlay holds the full-bleed scrolling body with the
-        // floating controls anchored directly over its bottom corners.
-        // `min-height: 54px` ensures compact idle mode still clears the pills.
-        let content_overlay = gtk::Overlay::new();
-        content_overlay.add_css_class("hark-content-overlay");
-        content_overlay.set_hexpand(true);
-        content_overlay.set_vexpand(true);
-        content_overlay.set_child(Some(&body_revealer));
-        content_overlay.add_overlay(&settings_chip);
-        content_overlay.add_overlay(&footer_pill);
-
-        search_view.append(&header);
-        search_view.append(&content_overlay);
-        // Keep footer_sep detached/hidden (no bottom dividing bar).
+        // Full-bleed stacking order:
+        //   child:  body_revealer (scrolling list fills y=0..height)
+        //   over 1: results_fade_top (under header)
+        //   over 2: results_fade_bottom (under footer pills)
+        //   over 3: header (floating transparent search bar)
+        //   over 4: settings_chip (bottom-left glass circle)
+        //   over 5: footer_pill (bottom-right glass capsule)
+        search_view.set_child(Some(&body_revealer));
+        search_view.add_overlay(&results_fade_top);
+        search_view.add_overlay(&results_fade_bottom);
+        search_view.add_overlay(&header);
+        search_view.add_overlay(&settings_chip);
+        search_view.add_overlay(&footer_pill);
+        // Keep header_sep / footer_sep hidden (no dividing bars).
+        header_sep.set_visible(false);
         footer_sep.set_visible(false);
 
         // App-side resize tween for compact↔expanded (see size_anim module).

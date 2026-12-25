@@ -67,10 +67,36 @@ pub(crate) fn update_footer(
 }
 
 pub(crate) fn settings_circle_button() -> Button {
-    let icon = Label::new(Some("≡"));
-    icon.add_css_class("hark-menu-circle-icon");
+    // Crisp 2-bar asymmetric menu glyph (matches Tinycast's `=` icon)
+    // drawn with vector Cairo so it is razor-sharp at any DPI and
+    // independent of the user's icon theme or unicode font.
+    let icon = gtk::DrawingArea::new();
+    icon.set_content_width(16);
+    icon.set_content_height(12);
     icon.set_valign(gtk::Align::Center);
     icon.set_halign(gtk::Align::Center);
+    icon.add_css_class("hark-menu-circle-icon");
+    icon.set_draw_func(|area, cr, w, h| {
+        let color = area.color();
+        cr.set_source_rgba(
+            color.red() as f64,
+            color.green() as f64,
+            color.blue() as f64,
+            color.alpha() as f64,
+        );
+        cr.set_line_width(1.65);
+        cr.set_line_cap(gtk::cairo::LineCap::Round);
+        let x0 = (w as f64 - 12.0) * 0.5;
+        let cy = h as f64 * 0.5;
+        // Top bar (longer)
+        cr.move_to(x0, cy - 2.6);
+        cr.line_to(x0 + 12.0, cy - 2.6);
+        let _ = cr.stroke();
+        // Bottom bar (shorter, left-aligned)
+        cr.move_to(x0, cy + 2.6);
+        cr.line_to(x0 + 7.5, cy + 2.6);
+        let _ = cr.stroke();
+    });
 
     let btn = Button::new();
     btn.add_css_class("hark-menu-circle");
@@ -99,13 +125,6 @@ pub(crate) fn keycaps(keys: &str) -> GtkBox {
         box_.append(&keycap_label(part));
     }
     box_
-}
-
-pub(crate) fn footer_divider() -> gtk::Separator {
-    let s = gtk::Separator::new(Orientation::Vertical);
-    s.add_css_class("hark-footer-div");
-    s.set_valign(gtk::Align::Center);
-    s
 }
 
 pub(crate) fn action_chip(label: &str, keys: &str) -> GtkBox {

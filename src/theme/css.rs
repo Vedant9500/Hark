@@ -156,23 +156,33 @@ pub fn render_with_opacity(
     } else {
         "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.07);"
     };
-    let pill_bg = if is_light {
-        "rgba(255, 255, 255, 0.90)".to_string()
-    } else {
-        // Semi-opaque elevated shell tone so scrolled rows dissolve behind
-        // the floating pill without bleeding through the action text.
-        rgba(&theme.surface_container_high, 0.90)
-    };
-    let pill_border = if is_light {
-        "rgba(0, 0, 0, 0.10)"
-    } else {
-        "rgba(255, 255, 255, 0.12)"
-    };
-    let pill_shadow = if is_light {
-        "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.85);"
-    } else {
-        "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.10);"
-    };
+    // Elevated frosted-glass pill/circle tokens (modeled on Tinycast's
+    // floating Liquid Glass controls: lifted body, bright top specular rim,
+    // soft bottom reflection, and grounded outer drop shadow).
+    let (pill_bg, pill_gradient, pill_border, pill_shadow, pill_keycap_bg, pill_keycap_border) =
+        if is_light {
+            (
+                "rgba(255, 255, 255, 0.94)".to_string(),
+                "linear-gradient(to bottom, rgba(255, 255, 255, 0.95), rgba(242, 242, 246, 0.92))",
+                "rgba(0, 0, 0, 0.12)",
+                "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 1.0), 0 4px 12px rgba(0, 0, 0, 0.14), 0 1px 2px rgba(0, 0, 0, 0.08);",
+                "rgba(0, 0, 0, 0.06)",
+                "rgba(0, 0, 0, 0.12)",
+            )
+        } else {
+            // Mix surface_container slightly brighter (+18%) so the pill
+            // genuinely lifts off the dark panel instead of blending in.
+            let (r, g, b) = rgb_bytes(&theme.surface_container_high);
+            let lift = |c: u8| -> u8 { c.saturating_add(24) };
+            (
+                format!("rgba({}, {}, {}, 0.94)", lift(r), lift(g), lift(b)),
+                "linear-gradient(to bottom, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.02) 48%, rgba(0, 0, 0, 0.08) 100%)",
+                "rgba(255, 255, 255, 0.16)",
+                "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.24), inset 0 -1px 0 0 rgba(255, 255, 255, 0.08), 0 5px 16px rgba(0, 0, 0, 0.48), 0 1px 3px rgba(0, 0, 0, 0.36);",
+                "rgba(255, 255, 255, 0.07)",
+                "rgba(255, 255, 255, 0.15)",
+            )
+        };
     let keycap_bg = if is_light {
         "rgba(0, 0, 0, 0.06)"
     } else {
@@ -207,9 +217,11 @@ pub fn render_with_opacity(
     let shell_bg = frosted_shell(theme, base, ui.frost);
     // Transparent twin of shell_bg for the scroll-edge fades.
     let shell_bg_clear = rgba(&theme.surface_container, 0.0);
-    // Smooth dissolve behind the floating header/footer pills (zero hard edge).
-    let shell_bg_half = rgba(&theme.surface_container, base * 0.86);
-    let shell_bg_mid = rgba(&theme.surface_container, base * 0.34);
+    // Smooth velvety dissolve behind the floating glass pills: rows stay
+    // faintly visible in the middle and settle cleanly into the shell tone
+    // beneath the rounded corners.
+    let shell_bg_half = rgba(&theme.surface_container, base * 0.96);
+    let shell_bg_mid = rgba(&theme.surface_container, base * 0.42);
     // Popovers float over results/previews without Hyprland blur — keep them
     // fully opaque. Even 0.94 let result badges ("App"/"Folder") ghost through
     // the menu (no blur to diffuse them, so bleed reads as dirt, not glass).
@@ -304,7 +316,7 @@ window.hark-window .hark-shell {{
      (radius = 2 * blur sigma). Without this the compositor sees an empty
      region and CLayerSurface::shouldBlur() ignores the layer rule entirely. */
   backdrop-filter: blur(20px);
-  background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.04), rgba(0, 0, 0, 0.08));
+  background-image: none;
   border: 1px solid {border};
   border-radius: {radius}px;
   {shell_shadow}
@@ -326,9 +338,14 @@ window.hark-window .hark-shell > stack > * {{
   min-height: 0;
 }}
 
-/* --- Header / search (Tinycast: flush top, exact icon column alignment) --- */
+window.hark-window .hark-search-view {{
+  background-color: transparent;
+  min-height: 110px;
+}}
+
+/* --- Header / search (Tinycast: floating transparent overlay, exact icon column) --- */
 window.hark-window .hark-header {{
-  padding: 14px 22px 8px 22px;
+  padding: 15px 22px 10px 22px;
   background-color: transparent;
 }}
 
@@ -419,19 +436,11 @@ window.hark-window .hark-sep {{
   opacity: 0;
 }}
 
-window.hark-window .hark-content-overlay {{
-  background-color: transparent;
-  min-height: 54px;
-}}
-
-/* --- Results body --- */
+/* --- Results body (full-bleed height behind floating header + pills) --- */
 window.hark-window .hark-body {{
-  /* Horizontal 0: the viewport + edge fades span the full window width;
-     rows keep their own side margin so highlights stay inset by design. */
-  padding: 2px 0 0 0;
+  padding: 0;
   background-color: transparent;
-  /* Full remaining panel height behind floating footer pills (480 - 54 = 426). */
-  min-height: 422px;
+  min-height: 480px;
   transition: min-height 180ms ease;
 }}
 
@@ -467,7 +476,7 @@ window.hark-window .hark-preview-sep {{
 
 window.hark-window .hark-preview {{
   min-width: 280px;
-  padding: 10px 12px 12px 12px;
+  padding: 60px 12px 58px 12px;
   background-color: transparent;
 }}
 
@@ -660,9 +669,9 @@ window.hark-window .hark-results {{
   box-shadow: none;
   outline: none;
   margin: 0;
-  /* Extra bottom clearance so the last scrolled row sits cleanly above
-     the floating footer pills. */
-  padding: 0 0 58px 0;
+  /* Top & bottom clearance so row 0 sits beneath the floating search bar
+     and the last scrolled row clears the floating glass pills. */
+  padding: 58px 0 60px 0;
 }}
 
 /* Section headers (Tinycast SectionHeader): quiet grouping labels */
@@ -862,57 +871,66 @@ window.hark-window .hark-footer {{
 
 window.hark-window .hark-menu-circle {{
   background-color: {pill_bg};
+  background-image: {pill_gradient};
   border: 1px solid {pill_border};
   {pill_shadow}
   border-radius: 999px;
-  min-width: 34px;
-  min-height: 34px;
+  min-width: 36px;
+  min-height: 36px;
   padding: 0;
-  color: {secondary_ink};
+  color: {on_surface};
+  transition: background-color 120ms ease, border-color 120ms ease;
 }}
 
 window.hark-window .hark-menu-circle:hover {{
-  background-color: {row_selected_bg};
-  color: {on_surface};
+  background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.06));
+  border-color: rgba(255, 255, 255, 0.24);
 }}
 
 window.hark-window .hark-menu-circle-icon {{
   color: {secondary_ink};
-  font-size: 16px;
-  font-weight: 500;
-  padding-bottom: 1px;
+}}
+
+window.hark-window .hark-menu-circle:hover .hark-menu-circle-icon {{
+  color: {on_surface};
 }}
 
 window.hark-window .hark-footer-pill {{
   background-color: {pill_bg};
+  background-image: {pill_gradient};
   border: 1px solid {pill_border};
   {pill_shadow}
   border-radius: 999px;
-  padding: 3px 5px;
+  min-height: 36px;
+  padding: 0 6px 0 14px;
 }}
 
 window.hark-window .hark-footer-primary {{
-  padding: 2px 6px 2px 10px;
+  padding: 0 4px 0 0;
 }}
 
 window.hark-window .hark-footer-action {{
   color: {on_surface};
   font-size: 12.5px;
-  font-weight: 500;
-  opacity: 0.94;
+  font-weight: 600;
+  opacity: 0.98;
 }}
 
 window.hark-window .hark-footer-actions {{
-  padding: 2px 8px;
+  padding: 4px 8px;
   border-radius: 999px;
 }}
 
-window.hark-window .hark-footer-div {{
-  background-color: {border_soft};
-  min-width: 1px;
-  min-height: 16px;
-  margin: 0 4px;
-  opacity: 0.9;
+window.hark-window .hark-footer-pill .hark-keycap {{
+  background-color: {pill_keycap_bg};
+  color: {secondary_ink};
+  border: 1px solid {pill_keycap_border};
+  border-radius: 6px;
+  padding: 1px 6px;
+  font-size: 10.5px;
+  font-weight: 500;
+  min-width: 19px;
+  min-height: 19px;
 }}
 
 window.hark-window .hark-keycap {{
@@ -1127,7 +1145,7 @@ window.hark-window .hark-hint {{
 window.hark-window .hark-empty {{
   color: {empty};
   font-size: 13px;
-  padding: 32px 24px;
+  padding: 72px 24px 72px 24px;
   opacity: 0.9;
   min-height: 160px;
   transition: opacity 140ms ease;
@@ -1303,13 +1321,13 @@ window.hark-window .hark-settings-page-header {{
    from scroll position; 16px / 0.28 head so it cues scroll without reading
    as a shadow bar between search / list / footer. */
 window.hark-window .hark-fade-top {{
-  background-image: linear-gradient(to bottom, {shell_bg_half}, {shell_bg_mid} 45%, {shell_bg_clear});
-  min-height: 28px;
+  background-image: linear-gradient(to bottom, {shell_bg_half} 0%, {shell_bg_half} 42%, {shell_bg_mid} 72%, {shell_bg_clear} 100%);
+  min-height: 82px;
 }}
 
 window.hark-window .hark-fade-bottom {{
-  background-image: linear-gradient(to top, {shell_bg_half}, {shell_bg_mid} 48%, {shell_bg_clear});
-  min-height: 76px;
+  background-image: linear-gradient(to top, {shell_bg_half} 0%, {shell_bg_mid} 55%, {shell_bg_clear} 100%);
+  min-height: 86px;
 }}
 
 window.hark-window .hark-settings-body {{
