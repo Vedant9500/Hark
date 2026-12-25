@@ -72,8 +72,8 @@ const CATEGORIES: &[Category] = &[
     Category {
         id: "tools",
         title: "Tools",
-        subtitle: "Translation & extras",
-        icon: "applications-utilities-symbolic",
+        subtitle: "Translation, define & web",
+        icon: "preferences-system-symbolic",
     },
 ];
 
@@ -501,10 +501,10 @@ fn page_shell(title: &str, subtitle: &str) -> (GtkBox, GtkBox) {
     // deltas never accumulated on smooth scroll input).
     let header = GtkBox::new(Orientation::Horizontal, 10);
     header.add_css_class("hark-settings-page-header");
-    header.set_margin_start(16);
-    header.set_margin_end(16);
-    header.set_margin_top(16);
-    header.set_margin_bottom(4);
+    header.set_margin_start(20);
+    header.set_margin_end(20);
+    header.set_margin_top(18);
+    header.set_margin_bottom(2);
 
     let head_text = GtkBox::new(Orientation::Vertical, 2);
     head_text.set_hexpand(true);
@@ -513,15 +513,16 @@ fn page_shell(title: &str, subtitle: &str) -> (GtkBox, GtkBox) {
     t.add_css_class("hark-settings-page-title");
     t.set_halign(gtk::Align::Start);
     t.set_xalign(0.0);
-
-    let s = Label::new(Some(subtitle));
-    s.add_css_class("hark-settings-page-sub");
-    s.set_halign(gtk::Align::Start);
-    s.set_xalign(0.0);
-    s.set_wrap(true);
-
     head_text.append(&t);
-    head_text.append(&s);
+
+    if !subtitle.trim().is_empty() {
+        let s = Label::new(Some(subtitle));
+        s.add_css_class("hark-settings-page-sub");
+        s.set_halign(gtk::Align::Start);
+        s.set_xalign(0.0);
+        s.set_wrap(true);
+        head_text.append(&s);
+    }
     header.append(&head_text);
 
     let scroll = ScrolledWindow::builder()
@@ -538,12 +539,12 @@ fn page_shell(title: &str, subtitle: &str) -> (GtkBox, GtkBox) {
     // below. Matches the main results list, which also disables overlay.
     scroll.set_overlay_scrolling(false);
 
-    let body = GtkBox::new(Orientation::Vertical, 14);
+    let body = GtkBox::new(Orientation::Vertical, 12);
     body.add_css_class("hark-settings-body");
-    body.set_margin_start(16);
-    body.set_margin_end(16);
+    body.set_margin_start(20);
+    body.set_margin_end(20);
     body.set_margin_top(10);
-    body.set_margin_bottom(16);
+    body.set_margin_bottom(18);
 
     let content = GtkBox::new(Orientation::Vertical, 0);
     content.set_hexpand(true);
@@ -607,10 +608,7 @@ fn build_indexing_page(
     engine: &Arc<Engine>,
     cfg: &crate::config::HarkConfig,
 ) -> (GtkBox, Label, GtkBox) {
-    let (outer, body) = page_shell(
-        "Indexing",
-        "Choose which locations Hark searches and rebuild the file index.",
-    );
+    let (outer, body) = page_shell("Indexing", "");
 
     body.append(&group_label("Scan depth"));
 
@@ -618,7 +616,7 @@ fn build_indexing_page(
     depth_card.add_css_class("hark-settings-card");
 
     let depth_row = setting_row(
-        "Levels from each root",
+        "Max depth",
         Some(&depth_help_text(cfg.index.max_depth.clamp(1, 6))),
     );
 
@@ -628,7 +626,7 @@ fn build_indexing_page(
     let depth_dec = Button::with_label("−");
     depth_dec.add_css_class("hark-settings-btn");
     depth_dec.add_css_class("hark-settings-icon-btn");
-    depth_dec.set_tooltip_text(Some("Shallower (faster, fewer files)"));
+    depth_dec.set_tooltip_text(Some("Shallower"));
 
     let depth_val = Label::new(Some(&format!("{}", cfg.index.max_depth.clamp(1, 6))));
     depth_val.add_css_class("hark-settings-stepper-val");
@@ -638,24 +636,13 @@ fn build_indexing_page(
     let depth_inc = Button::with_label("+");
     depth_inc.add_css_class("hark-settings-btn");
     depth_inc.add_css_class("hark-settings-icon-btn");
-    depth_inc.set_tooltip_text(Some("Deeper (slower, more files)"));
+    depth_inc.set_tooltip_text(Some("Deeper"));
 
     stepper.append(&depth_dec);
     stepper.append(&depth_val);
     stepper.append(&depth_inc);
     depth_row.append(&stepper);
     depth_card.append(&depth_row);
-
-    let caps = Label::new(Some(&format!(
-        "Cap {} items · rebuild TTL 30m · skips .git, .venv, node_modules, …",
-        crate::providers::files::MAX_INDEX
-    )));
-    caps.add_css_class("hark-hint");
-    caps.add_css_class("hark-settings-card-footer");
-    caps.set_halign(gtk::Align::Start);
-    caps.set_wrap(true);
-    depth_card.append(&Separator::new(Orientation::Horizontal));
-    depth_card.append(&caps);
     body.append(&depth_card);
 
     // Wire depth buttons — update the row subtitle label
@@ -721,10 +708,7 @@ fn build_indexing_page(
     let rebuild_row = GtkBox::new(Orientation::Vertical, 10);
     rebuild_row.add_css_class("hark-settings-card");
 
-    let rebuild_head = setting_row(
-        "Rebuild index now",
-        Some("Force a full re-scan of all enabled sources."),
-    );
+    let rebuild_head = setting_row("Rebuild index", None);
     let rebuild = Button::with_label("Rebuild");
     rebuild.add_css_class("hark-settings-btn");
     rebuild.add_css_class("hark-settings-primary");
@@ -773,7 +757,7 @@ fn refill_sources_card(card: &GtkBox, engine: &Arc<Engine>) {
         card.remove(&c);
     }
     let cfg = engine.config().snapshot();
-    let home_row = check_setting_row("Home directory (~)", None, cfg.index.include_home);
+    let home_row = check_setting_row("Home", Some("~"), cfg.index.include_home);
     {
         let engine = engine.clone();
         let cb = home_row.1.clone();
@@ -792,10 +776,10 @@ fn refill_sources_card(card: &GtkBox, engine: &Arc<Engine>) {
     for m in mounts.iter() {
         card.append(&Separator::new(Orientation::Horizontal));
         let key = m.target.to_string_lossy().to_string();
-        let label = if m.label.is_empty() {
-            key.clone()
+        let (title, sub) = if m.label.is_empty() {
+            (key.as_str(), None)
         } else {
-            format!("{}  ({})", m.label, key)
+            (m.label.as_str(), Some(key.as_str()))
         };
         let enabled = cfg
             .index
@@ -803,7 +787,7 @@ fn refill_sources_card(card: &GtkBox, engine: &Arc<Engine>) {
             .get(&key)
             .copied()
             .unwrap_or_else(|| default_mount_enabled(&m.target));
-        let (row, cb) = check_setting_row(&label, None, enabled);
+        let (row, cb) = check_setting_row(title, sub, enabled);
         {
             let engine = engine.clone();
             let key = key.clone();
@@ -819,20 +803,7 @@ fn refill_sources_card(card: &GtkBox, engine: &Arc<Engine>) {
 }
 
 fn build_typos_page(engine: &Arc<Engine>) -> GtkBox {
-    let (outer, body) = page_shell(
-        "Typo aliases",
-        "Hark learns near-miss searches (e.g. wats → WhatsApp). Manage them here.",
-    );
-
-    let hint = Label::new(Some(
-        "Aliases are learned automatically when you open a result after a typo or rewrite. \
-Manual pins always rank strongly. Stored in ~/.local/state/hark/typos.json.",
-    ));
-    hint.add_css_class("hark-hint");
-    hint.set_wrap(true);
-    hint.set_halign(gtk::Align::Start);
-    hint.set_margin_bottom(8);
-    body.append(&hint);
+    let (outer, body) = page_shell("Typo aliases", "");
 
     let list = GtkBox::new(Orientation::Vertical, 0);
     list.add_css_class("hark-settings-card");
@@ -1029,10 +1000,7 @@ fn typo_alias_row(alias: &crate::typos::TypoAlias, engine: &Arc<Engine>) -> GtkB
 }
 
 fn build_folders_page(engine: &Arc<Engine>) -> GtkBox {
-    let (outer, body) = page_shell(
-        "Extra folders",
-        "Add folders outside home/mounts. They are indexed at the same depth.",
-    );
+    let (outer, body) = page_shell("Extra folders", "");
 
     let list = GtkBox::new(Orientation::Vertical, 0);
     list.add_css_class("hark-settings-card");
@@ -1120,14 +1088,11 @@ fn build_folders_page(engine: &Arc<Engine>) -> GtkBox {
 
     // Deep roots — always indexed to depth 6, preferred by live deep search.
     body.append(&group_label("Deep roots"));
-    let deep_hint = Label::new(Some(
-        "Pinned folders always get depth 6 in the index and are preferred for live deep search. \
-         Opening a deep file can auto-promote its parent project folder.",
-    ));
+    let deep_hint = Label::new(Some("Pinned folders are indexed to depth 6."));
     deep_hint.add_css_class("hark-hint");
     deep_hint.set_wrap(true);
     deep_hint.set_halign(gtk::Align::Start);
-    deep_hint.set_margin_bottom(6);
+    deep_hint.set_margin_bottom(4);
     body.append(&deep_hint);
 
     let deep_list = GtkBox::new(Orientation::Vertical, 0);
@@ -1190,10 +1155,7 @@ fn build_folders_page(engine: &Arc<Engine>) -> GtkBox {
 }
 
 fn build_exclusions_page(engine: &Arc<Engine>) -> GtkBox {
-    let (outer, body) = page_shell(
-        "Exclusions",
-        "Folders or path fragments that are never indexed (e.g. node_modules, .git).",
-    );
+    let (outer, body) = page_shell("Exclusions", "");
 
     let list = GtkBox::new(Orientation::Vertical, 0);
     list.add_css_class("hark-settings-card");
@@ -1271,10 +1233,7 @@ fn build_exclusions_page(engine: &Arc<Engine>) -> GtkBox {
 }
 
 fn build_defaults_page(engine: &Arc<Engine>, dismiss_overlay: OnDoneBoolSlot) -> GtkBox {
-    let (outer, body) = page_shell(
-        "Default apps",
-        "Choose which app Hark uses for each file kind. Empty means system default (xdg-open).",
-    );
+    let (outer, body) = page_shell("Default apps", "");
 
     // Host stack: list page ↔ in-panel app picker (no extra Window — layer-shell exclusive
     // keyboard grab cannot focus a separate modal, which deadlocks Esc / interaction).
@@ -1330,15 +1289,6 @@ fn build_defaults_page(engine: &Arc<Engine>, dismiss_overlay: OnDoneBoolSlot) ->
         ));
     }
     list_page.append(&card);
-
-    let hint = Label::new(Some(
-        "These overrides apply only inside Hark — they do not change system MIME defaults.",
-    ));
-    hint.add_css_class("hark-hint");
-    hint.set_halign(gtk::Align::Start);
-    hint.set_wrap(true);
-    hint.set_margin_top(10);
-    list_page.append(&hint);
 
     host.add_named(&list_page, Some("list"));
     host.set_visible_child_name("list");
@@ -1669,10 +1619,7 @@ fn show_app_picker(
 }
 
 fn build_display_page(engine: &Arc<Engine>, cfg: &crate::config::HarkConfig) -> GtkBox {
-    let (outer, body) = page_shell(
-        "Display",
-        "Control how indexed paths appear in search results.",
-    );
+    let (outer, body) = page_shell("Display", "");
 
     body.append(&group_label("Path format"));
 
@@ -1721,14 +1668,6 @@ fn build_display_page(engine: &Arc<Engine>, cfg: &crate::config::HarkConfig) -> 
     style_card.append(&Separator::new(Orientation::Horizontal));
     style_card.append(&drive_box);
     body.append(&style_card);
-
-    let hint = Label::new(Some(
-        "Label uses friendly mount names. Drive uses letter-style prefixes when available.",
-    ));
-    hint.add_css_class("hark-hint");
-    hint.set_halign(gtk::Align::Start);
-    hint.set_wrap(true);
-    body.append(&hint);
 
     outer
 }
@@ -1804,18 +1743,14 @@ fn group_label(text: &str) -> Label {
 }
 
 fn depth_help_text(depth: usize) -> String {
-    let example = match depth {
-        1 => "e.g. ~/Projects only (very fast)",
-        2 => "e.g. ~/Projects/foo  ·  default (recommended)",
-        3 => "e.g. ~/Projects/foo/src  ·  ~4× more files",
-        4 => "e.g. one level deeper  ·  ~8× more files",
-        5 => "deep trees  ·  slower index & search",
-        _ => "maximum  ·  large indexes, use only if needed",
-    };
-    format!(
-        "{depth} level{} from each root · {example}",
-        if depth == 1 { "" } else { "s" }
-    )
+    match depth {
+        1 => "e.g. ~/Projects".into(),
+        2 => "e.g. ~/Projects/foo".into(),
+        3 => "e.g. ~/Projects/foo/src".into(),
+        4 => "4 levels deep".into(),
+        5 => "5 levels deep".into(),
+        _ => "6 levels (slowest)".into(),
+    }
 }
 
 fn refill_extra_list(list: &GtkBox, engine: &Arc<Engine>) {
@@ -1998,11 +1933,7 @@ fn build_appearance_page(
     theme: &Rc<ThemeManager>,
     cfg: &crate::config::HarkConfig,
 ) -> GtkBox {
-    let (outer, body) = page_shell(
-        "Appearance",
-        "Tweak layout density, transparency, accent colour, type scale, and icons. \
-         Colours follow your active desktop palette.",
-    );
+    let (outer, body) = page_shell("Appearance", "");
 
     let ui = cfg.ui.clone();
 
@@ -2015,7 +1946,7 @@ fn build_appearance_page(
     let compact_active = matches!(ui.layout_mode, LayoutMode::Compact);
     let (layout_row, layout_cb) = check_setting_row(
         "Compact layout",
-        Some("Search bar + footer only until you type (Raycast compact)"),
+        Some("Hide results until you type"),
         compact_active,
     );
     {
@@ -2526,16 +2457,6 @@ fn build_appearance_page(
     reset_card.append(&reset_row);
     body.append(&reset_card);
 
-    let note = Label::new(Some(
-        "Base colours come from the active rice palette (Caelestia scheme.json or \
-         Impasto dynamic colours). Accent override only changes the highlight colour. \
-         Icon size applies on the next search refresh.",
-    ));
-    note.add_css_class("hark-hint");
-    note.set_halign(gtk::Align::Start);
-    note.set_wrap(true);
-    body.append(&note);
-
     outer
 }
 
@@ -2563,10 +2484,7 @@ fn commit_entry_on_idle(entry: &Entry, commit: impl Fn(String) + 'static) {
 }
 
 fn build_tools_page(engine: &Arc<Engine>, cfg: &crate::config::HarkConfig) -> GtkBox {
-    let (outer, body) = page_shell(
-        "Tools",
-        "Optional helpers. Turning a tool off stops all related background work.",
-    );
+    let (outer, body) = page_shell("Tools", "");
 
     body.append(&group_label("Translation"));
 
@@ -2581,11 +2499,7 @@ fn build_tools_page(engine: &Arc<Engine>, cfg: &crate::config::HarkConfig) -> Gt
     tools_status.set_wrap(true);
     tools_status.set_margin_top(4);
 
-    let (en_row, en_cb) = check_setting_row(
-        "Enable translation",
-        Some("When off: no network, cache, or translate work at all."),
-        cfg.translate.enabled,
-    );
+    let (en_row, en_cb) = check_setting_row("Enable translation", None, cfg.translate.enabled);
     {
         let engine = engine.clone();
         en_cb.connect_toggled(move |btn| {
@@ -2598,11 +2512,8 @@ fn build_tools_page(engine: &Arc<Engine>, cfg: &crate::config::HarkConfig) -> Gt
     card.append(&Separator::new(Orientation::Horizontal));
 
     let (auto_row, auto_cb) = check_setting_row(
-        "Auto-detect foreign-script paste",
-        Some(
-            "CJK, Cyrillic, Arabic, Hindi, Thai, Greek, Hebrew, … without a tr prefix. \
-             Ignored when translation is disabled.",
-        ),
+        "Auto-detect script",
+        Some("Translate non-Latin paste automatically"),
         cfg.translate.auto_detect,
     );
     {
@@ -2752,26 +2663,12 @@ fn build_tools_page(engine: &Arc<Engine>, cfg: &crate::config::HarkConfig) -> Gt
     body.append(&card);
     body.append(&tools_status);
 
-    let note = Label::new(Some(
-        "Paste non-Latin text (or type tr … / tr en es Hello). Shows Translating… then fills \
-         in (network off the UI thread). Empty endpoint uses free Google/MyMemory. Prefer local \
-         LibreTranslate for privacy. Explicit direction: tr <src> <tgt> <text>.",
-    ));
-    note.add_css_class("hark-hint");
-    note.set_halign(gtk::Align::Start);
-    note.set_wrap(true);
-    body.append(&note);
-
     body.append(&group_label("Definitions"));
 
     let def_card = GtkBox::new(Orientation::Vertical, 0);
     def_card.add_css_class("hark-settings-card");
 
-    let (def_en_row, def_en_cb) = check_setting_row(
-        "Enable definitions",
-        Some("what does X mean / X full form / def X via Wikipedia. No network until then; misses offer a web search."),
-        cfg.define.enabled,
-    );
+    let (def_en_row, def_en_cb) = check_setting_row("Enable definitions", None, cfg.define.enabled);
     {
         let engine = engine.clone();
         def_en_cb.connect_toggled(move |btn| {
@@ -2793,11 +2690,7 @@ fn build_tools_page(engine: &Arc<Engine>, cfg: &crate::config::HarkConfig) -> Gt
     web_status.set_wrap(true);
     web_status.set_margin_top(4);
 
-    let (web_en_row, web_en_cb) = check_setting_row(
-        "Enable web fallback",
-        Some("Free-text queries get a last-row Search … fallback. Enter opens the browser. No network until then."),
-        cfg.web.enabled,
-    );
+    let (web_en_row, web_en_cb) = check_setting_row("Enable web fallback", None, cfg.web.enabled);
     {
         let engine = engine.clone();
         web_en_cb.connect_toggled(move |btn| {
@@ -2810,10 +2703,7 @@ fn build_tools_page(engine: &Arc<Engine>, cfg: &crate::config::HarkConfig) -> Gt
     web_card.append(&Separator::new(Orientation::Horizontal));
 
     // Search engine
-    let engine_row = setting_row(
-        "Search engine",
-        Some("google / duckduckgo / bing / brave / wikipedia / custom"),
-    );
+    let engine_row = setting_row("Search engine", None);
     let engine_entry = Entry::builder()
         .placeholder_text("google")
         .hexpand(false)
@@ -2842,10 +2732,7 @@ fn build_tools_page(engine: &Arc<Engine>, cfg: &crate::config::HarkConfig) -> Gt
     web_card.append(&Separator::new(Orientation::Horizontal));
 
     // Custom URL template
-    let custom_row = setting_row(
-        "Custom URL",
-        Some("Template with %s for the query, e.g. https://search.example/?q=%s. Only used when engine is custom."),
-    );
+    let custom_row = setting_row("Custom URL", Some("Use %s for the query"));
     let custom_entry = Entry::builder()
         .placeholder_text("https://…?q=%s")
         .hexpand(true)
@@ -2904,15 +2791,6 @@ fn build_tools_page(engine: &Arc<Engine>, cfg: &crate::config::HarkConfig) -> Gt
 
     body.append(&web_card);
     body.append(&web_status);
-
-    let web_note = Label::new(Some(
-        "Force it per query: ? foo and g foo use the configured engine, wiki foo searches \
-         Wikipedia. Path, glob, math, translate, and Settings queries never get a web row.",
-    ));
-    web_note.add_css_class("hark-hint");
-    web_note.set_halign(gtk::Align::Start);
-    web_note.set_wrap(true);
-    body.append(&web_note);
 
     outer
 }

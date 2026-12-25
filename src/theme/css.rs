@@ -208,8 +208,8 @@ pub fn render_with_opacity(
     // Transparent twin of shell_bg for the scroll-edge fades.
     let shell_bg_clear = rgba(&theme.surface_container, 0.0);
     // Smooth dissolve behind the floating header/footer pills (zero hard edge).
-    let shell_bg_half = rgba(&theme.surface_container, base * 0.68);
-    let shell_bg_mid = rgba(&theme.surface_container, base * 0.24);
+    let shell_bg_half = rgba(&theme.surface_container, base * 0.86);
+    let shell_bg_mid = rgba(&theme.surface_container, base * 0.34);
     // Popovers float over results/previews without Hyprland blur — keep them
     // fully opaque. Even 0.94 let result badges ("App"/"Folder") ghost through
     // the menu (no blur to diffuse them, so bleed reads as dirt, not glass).
@@ -1191,9 +1191,9 @@ window.hark-window .hark-settings-nav-col {{
 window.hark-window .hark-settings-search {{
   background-color: {hover_bg};
   color: {on_surface};
-  border: 1px solid {border_soft};
+  border: 1px solid {card_stroke};
   border-radius: 10px;
-  padding: 6px 10px;
+  padding: 5px 10px;
   min-height: 28px;
   font-size: 12.5px;
   caret-color: {primary};
@@ -1202,8 +1202,8 @@ window.hark-window .hark-settings-search {{
 }}
 
 window.hark-window .hark-settings-search:focus {{
-  border-color: {border};
-  background-color: {search_bg};
+  border-color: {pill_border};
+  background-color: {row_selected_bg};
   outline: none;
   box-shadow: none;
 }}
@@ -1243,7 +1243,7 @@ window.hark-window .hark-settings-nav-row:hover {{
 
 window.hark-window .hark-settings-nav-row:selected,
 window.hark-window .hark-settings-nav-row:selected:hover {{
-  background-color: {selected_bg};
+  background-color: {row_selected_bg};
 }}
 
 window.hark-window .hark-settings-nav-item {{
@@ -1251,13 +1251,11 @@ window.hark-window .hark-settings-nav-item {{
 }}
 
 window.hark-window .hark-settings-nav-icon {{
-  color: {hint};
-  opacity: 0.9;
+  color: {secondary_ink};
 }}
 
 window.hark-window .hark-settings-nav-row:selected .hark-settings-nav-icon {{
-  color: {primary};
-  opacity: 1;
+  color: {on_surface};
 }}
 
 window.hark-window .hark-settings-nav-title {{
@@ -1320,38 +1318,36 @@ window.hark-window .hark-settings-body {{
 
 window.hark-window .hark-settings-page-title {{
   color: {on_surface};
-  font-size: 15px;
+  font-size: 18px;
   font-weight: 650;
+  letter-spacing: -0.2px;
 }}
 
 window.hark-window .hark-settings-page-sub {{
-  color: {hint};
+  color: {secondary_ink};
   font-size: 12px;
-  opacity: 0.88;
 }}
 
 window.hark-window .hark-settings-section {{
-  color: {primary};
-  font-size: 11px;
-  font-weight: 650;
-  letter-spacing: 0.04em;
-  margin-top: 2px;
+  color: {secondary_ink};
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  margin-top: 4px;
   margin-bottom: 2px;
-  opacity: 0.95;
 }}
 
 window.hark-window .hark-settings-card {{
-  background-color: {hover_bg};
-  border: 1px solid {border_soft};
+  background-color: {card_fill};
+  border: 1px solid {card_stroke};
   border-radius: 12px;
   padding: 0;
 }}
 
 window.hark-window .hark-settings-card > separator {{
-  background-color: {border_soft};
+  background-color: {card_stroke};
   min-height: 1px;
   margin: 0;
-  opacity: 0.7;
 }}
 
 window.hark-window .hark-settings-list {{
@@ -1370,9 +1366,8 @@ window.hark-window .hark-settings-list-label {{
 }}
 
 window.hark-window .hark-settings-list-sub {{
-  color: {hint};
+  color: {tertiary_ink};
   font-size: 11.5px;
-  opacity: 0.88;
 }}
 
 window.hark-window .hark-settings-card-footer {{
@@ -1400,13 +1395,13 @@ window.hark-window .hark-settings-btn {{
   color: {on_surface};
   border-radius: 8px;
   padding: 4px 10px;
-  border: 1px solid {border_soft};
+  border: 1px solid {card_stroke};
   font-size: 12.5px;
 }}
 
 window.hark-window .hark-settings-btn:hover {{
-  background-color: {selected_bg};
-  border-color: {border};
+  background-color: {row_selected_bg};
+  border-color: {pill_border};
 }}
 
 window.hark-window .hark-settings-icon-btn {{
@@ -1416,11 +1411,11 @@ window.hark-window .hark-settings-icon-btn {{
 }}
 
 window.hark-window .hark-settings-primary {{
-  background-color: {selected_bg};
+  background-color: {row_selected_bg};
   color: {on_surface};
-  font-weight: 600;
-  padding: 6px 12px;
-  border: 1px solid {border};
+  font-weight: 500;
+  padding: 5px 12px;
+  border: 1px solid {pill_border};
 }}
 
 window.hark-window .hark-settings-link {{
