@@ -41,6 +41,12 @@ const IMAGE_FRAME_WIDTH: i32 = PREVIEW_WIDTH - 36;
 const IMAGE_FRAME_HEIGHT: i32 = 234;
 /// Decode target (≈2× frame for HiDPI). Keeps textures small.
 const DECODE_MAX_PX: i32 = IMAGE_FRAME_WIDTH * 2;
+/// Max rendered height for tall PDFs (2× height available above the 4-row
+/// Information table inside the 480px split window so PDFs extend down to
+/// Information at full preview width instead of leaving a dead gap).
+const PDF_PREVIEW_MAX_HEIGHT: i32 = 512;
+/// Fraction of a cropped PDF preview height faded gently to transparent.
+const PDF_BOTTOM_FADE_FRAC: f32 = 0.18;
 /// Minimum cached-thumb width served directly. FreeDesktop `large` thumbs are
 /// 256px wide — serve those directly, while 128px `normal` thumbs fall through
 /// to full decode instead of upscaling into blur.
@@ -309,8 +315,8 @@ impl PreviewPanel {
         picture.set_can_shrink(true);
         picture.set_hexpand(false);
         picture.set_vexpand(false);
-        // Center so the rounded corners and soft shadow hug the actual
-        // image/PDF pixels directly — never an empty outer wireframe box.
+        // Center so the rounded corners hug the actual image/PDF pixels
+        // directly — never an empty outer wireframe box.
         picture.set_halign(Align::Center);
         picture.set_valign(Align::Center);
         picture.set_overflow(gtk::Overflow::Hidden);
@@ -319,13 +325,15 @@ impl PreviewPanel {
         // decoded texture size as natural size, which blows the whole window
         // up on 4K images and portrait PDFs. Wrapping it in a transparent,
         // borderless non-propagating ScrolledWindow locks the max bounds.
+        // vexpand lets PDFs (4-row Information table) fill right down to the
+        // Information header instead of leaving an empty vertical gap.
         let picture_frame = ScrolledWindow::builder()
             .hscrollbar_policy(PolicyType::Never)
             .vscrollbar_policy(PolicyType::Never)
             .propagate_natural_width(false)
             .propagate_natural_height(false)
             .hexpand(true)
-            .vexpand(false)
+            .vexpand(true)
             .build();
         picture_frame.add_css_class("hark-preview-stage");
         picture_frame.set_size_request(IMAGE_FRAME_WIDTH, IMAGE_FRAME_HEIGHT);
@@ -386,11 +394,7 @@ impl PreviewPanel {
         meta_block.append(&image_info_table);
         meta_block.append(&image_caption);
 
-        let image_spacer = GtkBox::new(Orientation::Vertical, 0);
-        image_spacer.set_vexpand(true);
-
         image_view.append(&picture_frame);
-        image_view.append(&image_spacer);
         image_view.append(&meta_block);
         stack.add_named(&image_view, Some("image"));
 
@@ -1323,16 +1327,24 @@ impl PreviewPanel {
             // Thumb path resolve + decode/extract stay off the GTK main loop.
             let decoded = decode_preview_media(&path_worker);
             // Best-effort: write FreeDesktop thumb so next open / other apps hit cache.
-            if let Some(ref px) = decoded {
-                if freedesktop_thumbnail(&path_worker).is_none() {
-                    let _ = store_freedesktop_thumbnail(
-                        &path_worker,
-                        px.width,
-                        px.height,
-                        px.rowstride,
-                        px.has_alpha,
-                        &px.pixels,
-                    );
+            // Skip PDFs: their preview is top-cropped + bottom-faded and must not
+            // replace the full-page thumbnail in the shared cache.
+            let is_pdf = path_worker
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+            if !is_pdf {
+                if let Some(ref px) = decoded {
+                    if freedesktop_thumbnail(&path_worker).is_none() {
+                        let _ = store_freedesktop_thumbnail(
+                            &path_worker,
+                            px.width,
+                            px.height,
+                            px.rowstride,
+                            px.has_alpha,
+                            &px.pixels,
+                        );
+                    }
                 }
             }
             let _ = tx.send_blocking(decoded);
@@ -1889,6 +1901,11 @@ fn decode_pdf_page(path: &Path) -> Option<DecodedPixels> {
     }
 
     let mut cmd = converter_command("pdftoppm");
+    // Scale to full preview width (not height) and render at most max_h + 1
+    // rows from the top: the sentinel row lets us detect portrait/tall PDFs
+    // without rasterizing the rest of the page, while landscape slides pass
+    // through intact with no fade.
+    let max_h_sentinel = PDF_PREVIEW_MAX_HEIGHT + 1;
     cmd.args([
         "-f",
         "1",
@@ -1896,8 +1913,18 @@ fn decode_pdf_page(path: &Path) -> Option<DecodedPixels> {
         "1",
         "-singlefile",
         "-png",
-        "-scale-to",
+        "-scale-to-x",
         &DECODE_MAX_PX.to_string(),
+        "-scale-to-y",
+        "-1",
+        "-x",
+        "0",
+        "-y",
+        "0",
+        "-W",
+        &DECODE_MAX_PX.to_string(),
+        "-H",
+        &max_h_sentinel.to_string(),
     ])
     .arg(path)
     .arg(&prefix);
@@ -1910,11 +1937,65 @@ fn decode_pdf_page(path: &Path) -> Option<DecodedPixels> {
 
     let result = Pixbuf::from_file(&out).ok().and_then(|pb| {
         let mut px = pixbuf_to_pixels(&pb)?;
+        if px.height > PDF_PREVIEW_MAX_HEIGHT {
+            px = crop_and_fade_pdf_bottom(px, PDF_PREVIEW_MAX_HEIGHT, PDF_BOTTOM_FADE_FRAC);
+        }
         px.dims_label = format!("PDF page 1 · {} × {}", px.width, px.height);
         Some(px)
     });
     let _ = std::fs::remove_file(&out);
     result
+}
+
+/// Crop a tall PDF slice to `max_height` rows from the top and smoothly fade
+/// its bottom edge to transparent so it dissolves into either dark or light
+/// glass shells without a harsh cut or color-mismatched gradient overlay.
+fn crop_and_fade_pdf_bottom(px: DecodedPixels, max_height: i32, fade_frac: f32) -> DecodedPixels {
+    let w = px.width.max(0) as usize;
+    let src_h = px.height.max(0) as usize;
+    let dst_h = src_h.min(max_height.max(0) as usize);
+    let src_stride = px.rowstride.max(0) as usize;
+    let src_ch = if px.has_alpha { 4 } else { 3 };
+    let dst_stride = w * 4;
+    let fade_rows = ((dst_h as f32 * fade_frac.clamp(0.0, 1.0)).round() as usize).max(1);
+    let fade_start = dst_h.saturating_sub(fade_rows);
+
+    let mut out = vec![0u8; dst_h * dst_stride];
+    for y in 0..dst_h {
+        let alpha_scale = if y < fade_start {
+            1.0f32
+        } else {
+            let remaining = (dst_h - 1).saturating_sub(y) as f32;
+            let t = (remaining / fade_rows as f32).clamp(0.0, 1.0);
+            // Quarter-sine ease: zero slope where the fade begins (no crease),
+            // keeps text bright longer, and softens gently to transparent.
+            (t * std::f32::consts::FRAC_PI_2).sin()
+        };
+        let src_row = y * src_stride;
+        let dst_row = y * dst_stride;
+        for x in 0..w {
+            let si = src_row + x * src_ch;
+            let di = dst_row + x * 4;
+            out[di] = px.pixels[si];
+            out[di + 1] = px.pixels[si + 1];
+            out[di + 2] = px.pixels[si + 2];
+            let base_a = if px.has_alpha {
+                px.pixels[si + 3] as f32
+            } else {
+                255.0
+            };
+            out[di + 3] = (base_a * alpha_scale).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+
+    DecodedPixels {
+        width: w as i32,
+        height: dst_h as i32,
+        rowstride: dst_stride as i32,
+        has_alpha: true,
+        pixels: out,
+        dims_label: px.dims_label,
+    }
 }
 
 /// Off-main-thread scaled decode. `file_info` is header-only (cheap); full
@@ -2488,5 +2569,29 @@ mod exif_orientation_tests {
         assert!(super::is_prose_file(Path::new("README.md")));
         assert!(super::is_prose_file(Path::new("notes.txt")));
         assert!(!super::is_prose_file(Path::new("main.rs")));
+    }
+
+    #[test]
+    fn pdf_bottom_fade_crops_and_smoothly_fades_alpha() {
+        let px = super::DecodedPixels {
+            width: 4,
+            height: 12,
+            rowstride: 12, // 3-channel RGB
+            has_alpha: false,
+            pixels: vec![255; 12 * 12],
+            dims_label: String::new(),
+        };
+        let out = super::crop_and_fade_pdf_bottom(px, 10, 0.3);
+        assert_eq!(out.width, 4);
+        assert_eq!(out.height, 10);
+        assert!(out.has_alpha);
+        assert_eq!(out.rowstride, 16);
+        // Top row stays completely opaque.
+        assert_eq!(out.pixels[3], 255);
+        // Bottom row fades cleanly to transparent.
+        assert_eq!(out.pixels[(9 * 16) + 3], 0);
+        // Mid-fade row is strictly between 0 and 255.
+        let mid_a = out.pixels[(8 * 16) + 3];
+        assert!(mid_a > 0 && mid_a < 255, "mid alpha={mid_a}");
     }
 }

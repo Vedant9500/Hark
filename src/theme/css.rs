@@ -684,13 +684,14 @@ window.hark-window .hark-preview-stage {{
   padding: 0;
 }}
 
-/* Let rounded corners + soft QuickLook shadow hug the media itself. */
+/* Clean frameless media corners — avoid GTK4 Cairo box-shadow artifacts on
+   GtkPicture (clipped blurred slabs below rounded corners). */
 window.hark-window .hark-preview-picture {{
-  border-radius: 8px;
+  border-radius: 10px;
   background-color: transparent;
   background-image: none;
   border: none;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  box-shadow: none;
 }}
 
 /* App icons render frameless (no clunky double-bordered box around rounded
