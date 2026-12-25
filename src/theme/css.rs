@@ -675,20 +675,22 @@ window.hark-window .hark-preview-doc-body selection {{
   color: {on_surface};
 }}
 
+/* Frameless stage: never draw an outer box around letterboxed images or PDFs. */
 window.hark-window .hark-preview-stage {{
-  border-radius: 10px;
-  background-color: transparent;
-  background-image: none;
-  border: 1px solid {card_stroke};
-  box-shadow: none;
-}}
-
-window.hark-window .hark-preview-picture {{
-  border-radius: 10px;
   background-color: transparent;
   background-image: none;
   border: none;
   box-shadow: none;
+  padding: 0;
+}}
+
+/* Let rounded corners + soft QuickLook shadow hug the media itself. */
+window.hark-window .hark-preview-picture {{
+  border-radius: 8px;
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
 }}
 
 /* App icons render frameless (no clunky double-bordered box around rounded

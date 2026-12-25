@@ -28,7 +28,7 @@ use gtk::{
     Application, ApplicationWindow, Box as GtkBox, Entry, EventControllerKey, Label, ListBox,
     ListBoxRow, Orientation, PolicyType, ScrolledWindow, Stack, Viewport,
 };
-use preview::{PreviewPanel, PREVIEW_WIDTH};
+use preview::PreviewPanel;
 use rows::{HeroAnim, ResultRowPool};
 use settings::SettingsPanel;
 use std::cell::{Cell, RefCell};
@@ -39,13 +39,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 #[cfg(feature = "layer-shell")]
 use std::time::{Duration, Instant};
 
-/// Compact fixed outer width. When the media preview opens, the window widens
-/// to PREVIEW_WINDOW_WIDTH (list keeps its full 720; the panel takes its own
-/// 280 + separator) with an app-side glide — never squeezing the list column.
+/// Compact fixed outer width. When preview opens, the window uses a balanced
+/// Raycast/Tinycast split (`900×480`, ~1.87:1) instead of an elongated strip:
+/// ~500px left list + 400px right preview.
 pub(crate) const WINDOW_WIDTH: i32 = 720;
-/// Preview-open outer width: full list + panel + separator. Single locked
-/// geometry — per-content widths are what made the window "dance".
-pub(crate) const PREVIEW_WINDOW_WIDTH: i32 = WINDOW_WIDTH + PREVIEW_WIDTH + 1;
+pub(crate) const PREVIEW_WINDOW_WIDTH: i32 = 900;
 pub(crate) const EXPANDED_WINDOW_HEIGHT: i32 = 480; // Vicinae 770×480 (1.60) / Raycast 750×474 (1.58) — 720×480=1.50 fits preview 380+90
 pub(crate) const COMPACT_WINDOW_HEIGHT: i32 = 110;
 /// Extra transparent margin around the rounded shell (for soft drop-shadow).

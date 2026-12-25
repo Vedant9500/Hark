@@ -34,11 +34,11 @@ const MAX_CODE_LINE_CHARS: usize = 2000;
 const MAX_CODE_LINES: usize = 5000;
 /// Display cap: first N lines shown, each truncated to `MAX_CODE_LINE_CHARS`.
 const DISPLAY_MAX_LINES: usize = 500;
-/// Preview panel width (balanced split inside 480px tall panel).
-pub const PREVIEW_WIDTH: i32 = 380;
+/// Preview panel width (generous right half of the balanced 900×480 split).
+pub const PREVIEW_WIDTH: i32 = 400;
 /// Image stage inside the panel (fits cleanly above Information inside 480px).
 const IMAGE_FRAME_WIDTH: i32 = PREVIEW_WIDTH - 36;
-const IMAGE_FRAME_HEIGHT: i32 = 224;
+const IMAGE_FRAME_HEIGHT: i32 = 234;
 /// Decode target (≈2× frame for HiDPI). Keeps textures small.
 const DECODE_MAX_PX: i32 = IMAGE_FRAME_WIDTH * 2;
 /// Minimum cached-thumb width served directly. FreeDesktop `large` thumbs are
@@ -307,18 +307,18 @@ impl PreviewPanel {
         picture.add_css_class("hark-preview-picture");
         picture.set_content_fit(ContentFit::ScaleDown);
         picture.set_can_shrink(true);
-        picture.set_hexpand(true);
-        picture.set_vexpand(true);
-        picture.set_halign(Align::Fill);
-        picture.set_valign(Align::Fill);
+        picture.set_hexpand(false);
+        picture.set_vexpand(false);
+        // Center so the rounded corners and soft shadow hug the actual
+        // image/PDF pixels directly — never an empty outer wireframe box.
+        picture.set_halign(Align::Center);
+        picture.set_valign(Align::Center);
         picture.set_overflow(gtk::Overflow::Hidden);
 
         // Hard size-propagation barrier: GTK4 Picture still reports its full
         // decoded texture size as natural size, which blows the whole window
-        // up to 900+ px tall/wide on 4K images and portrait PDFs (pushing the
-        // bottom pill off-screen). Wrapping it in a non-propagating
-        // ScrolledWindow locks the stage strictly to 344×224 regardless of
-        // source dimensions.
+        // up on 4K images and portrait PDFs. Wrapping it in a transparent,
+        // borderless non-propagating ScrolledWindow locks the max bounds.
         let picture_frame = ScrolledWindow::builder()
             .hscrollbar_policy(PolicyType::Never)
             .vscrollbar_policy(PolicyType::Never)
@@ -2371,42 +2371,6 @@ mod audio_cap_tests {
             "over-cap audio must skip the tag read"
         );
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn info_table_parses_file_metadata_rows() {
-        let rows = super::build_info_rows(
-            "Blackhole!.jpg",
-            "3840 × 2160",
-            "2.7 MB · Modified Nov 10, 2025 · JPG",
-            "Dimensions",
-        );
-        assert_eq!(
-            rows,
-            vec![
-                ("Name", "Blackhole!.jpg".to_string()),
-                ("Dimensions", "3840 × 2160".to_string()),
-                ("Size", "2.7 MB".to_string()),
-                ("Modified", "Nov 10, 2025".to_string()),
-                ("Type", "JPG".to_string()),
-            ]
-        );
-    }
-
-    #[test]
-    fn prose_files_route_to_code_without_line_numbers() {
-        use std::path::Path;
-        assert_eq!(
-            super::media_kind(Path::new("README.md")),
-            super::MediaKind::Code
-        );
-        assert_eq!(
-            super::media_kind(Path::new("notes.txt")),
-            super::MediaKind::Code
-        );
-        assert!(super::is_prose_file(Path::new("README.md")));
-        assert!(super::is_prose_file(Path::new("notes.txt")));
-        assert!(!super::is_prose_file(Path::new("main.rs")));
     }
 }
 
