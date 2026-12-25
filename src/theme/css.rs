@@ -1469,8 +1469,11 @@ mod tests {
             .split("}\n")
             .next()
             .unwrap();
-        assert!(icon_rule.contains("background-color: rgba("), "{icon_rule}");
-        assert!(icon_rule.contains("border: 1px solid"), "{icon_rule}");
+        assert!(
+            icon_rule.contains("background-color: transparent"),
+            "{icon_rule}"
+        );
+        assert!(icon_rule.contains("border: none"), "{icon_rule}");
         assert!(!icon_rule.contains("box-shadow"), "{icon_rule}");
     }
 

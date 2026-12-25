@@ -1823,7 +1823,10 @@ mod engine_search_tests {
         // (count 140) on `what`, and `/mnt/data/zcode-api` outranked Zed on `z`
         // because path boosts stacked ~10–13k above apps.
         let te = build_engine(
-            &[("whatsapp.desktop", "WhatsApp"), ("dev.zed.Zed.desktop", "Zed")],
+            &[
+                ("whatsapp.desktop", "WhatsApp"),
+                ("dev.zed.Zed.desktop", "Zed"),
+            ],
             &[
                 ("/mnt/windows_d/whatpulse", true),
                 ("/mnt/data/zcode-api", true),

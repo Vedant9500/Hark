@@ -403,8 +403,20 @@ pub(crate) fn unit_result(value: f64, from: &str, to: &str) -> Option<SearchResu
 pub(crate) fn is_bit_unit(canon: &str) -> bool {
     matches!(
         canon,
-        "b" | "Kb" | "Mb" | "Gb" | "Tb" | "Pb" | "Kib" | "Mib" | "Gib" | "Tib"
-            | "bps" | "Kbps" | "Mbps" | "Gbps" | "Tbps"
+        "b" | "Kb"
+            | "Mb"
+            | "Gb"
+            | "Tb"
+            | "Pb"
+            | "Kib"
+            | "Mib"
+            | "Gib"
+            | "Tib"
+            | "bps"
+            | "Kbps"
+            | "Mbps"
+            | "Gbps"
+            | "Tbps"
     )
 }
 
@@ -1174,17 +1186,46 @@ mod tests {
 
     #[test]
     fn mb_vs_upper_mb_distinguish_bits_from_bytes() {
-        assert_eq!(try_conversion("100 mb to MB").expect("mb→MB").title, "12.5 MB");
-        assert_eq!(try_conversion("100 MB to mb").expect("MB→Mb").title, "800 Mb");
-        assert_eq!(try_conversion("1 GB to Mb").expect("GB→Mb").title, "8000 Mb");
+        assert_eq!(
+            try_conversion("100 mb to MB").expect("mb→MB").title,
+            "12.5 MB"
+        );
+        assert_eq!(
+            try_conversion("100 MB to mb").expect("MB→Mb").title,
+            "800 Mb"
+        );
+        assert_eq!(
+            try_conversion("1 GB to Mb").expect("GB→Mb").title,
+            "8000 Mb"
+        );
         assert_eq!(try_conversion("8 b to B").expect("b→B").title, "1 B");
         assert_eq!(try_conversion("1 B to b").expect("B→b").title, "8 b");
-        assert_eq!(try_conversion("100 Mbps to MB/s").expect("Mbps→MB/s").title, "12.5 MB/s");
-        assert_eq!(try_conversion("10 MB/s to Mbps").expect("MB/s→Mbps").title, "80 Mbps");
-        assert_eq!(try_conversion("1 GB to MiB").expect("GB→MiB").title, "953.674 MiB");
-        assert_eq!(try_conversion("100 Mbit to MB").expect("Mbit→MB").title, "12.5 MB");
-        assert_eq!(try_conversion("100 megabytes to Mb").expect("megabytes→Mb").title, "800 Mb");
-        assert_eq!(try_conversion("8 Kib to KiB").expect("Kib→KiB").title, "1 KiB");
+        assert_eq!(
+            try_conversion("100 Mbps to MB/s").expect("Mbps→MB/s").title,
+            "12.5 MB/s"
+        );
+        assert_eq!(
+            try_conversion("10 MB/s to Mbps").expect("MB/s→Mbps").title,
+            "80 Mbps"
+        );
+        assert_eq!(
+            try_conversion("1 GB to MiB").expect("GB→MiB").title,
+            "953.674 MiB"
+        );
+        assert_eq!(
+            try_conversion("100 Mbit to MB").expect("Mbit→MB").title,
+            "12.5 MB"
+        );
+        assert_eq!(
+            try_conversion("100 megabytes to Mb")
+                .expect("megabytes→Mb")
+                .title,
+            "800 Mb"
+        );
+        assert_eq!(
+            try_conversion("8 Kib to KiB").expect("Kib→KiB").title,
+            "1 KiB"
+        );
     }
 
     #[test]

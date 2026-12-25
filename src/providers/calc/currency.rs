@@ -4,7 +4,9 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 use std::borrow::Cow;
 
-const CURRENCY_SYMS: &[char] = &['$', '€', '£', '¥', '￥', '₹', '₩', '₽', '₺', '฿', '₫', '₱', '₪', '৳'];
+const CURRENCY_SYMS: &[char] = &[
+    '$', '€', '£', '¥', '￥', '₹', '₩', '₽', '₺', '฿', '₫', '₱', '₪', '৳',
+];
 
 /// Rewrite currency symbols (`$100`, `100$`, `A$50`, `€ 20`, `1,000₹`, `Rs. 500`)
 /// into space-separated ISO codes (`100 USD `, `50 AUD `, `20 EUR `, `1000 INR `,
@@ -31,8 +33,10 @@ pub(crate) fn normalize_money_query(q: &str) -> Cow<'_, str> {
 
     // Leading multi-char & single-char currency symbols: `A$100`, `$ 100`, `₹500`, `Rs. 500`
     static RE_SYM_BEFORE: Lazy<Regex> = Lazy::new(|| {
-        Regex::new(r"(?i)(AU\$|CA\$|HK\$|NZ\$|A\$|C\$|S\$|[$€£¥￥₹₩₽₺฿₫₱₪৳]|Rs\.?)\s*([+-]?\d+(?:\.\d+)?)")
-            .unwrap()
+        Regex::new(
+            r"(?i)(AU\$|CA\$|HK\$|NZ\$|A\$|C\$|S\$|[$€£¥￥₹₩₽₺฿₫₱₪৳]|Rs\.?)\s*([+-]?\d+(?:\.\d+)?)",
+        )
+        .unwrap()
     });
     s = RE_SYM_BEFORE
         .replace_all(&s, |c: &regex::Captures<'_>| {
@@ -142,7 +146,13 @@ fn strip_thousands_commas_utf8(s: &str) -> String {
 fn strip_currency_filler(q: &str) -> &str {
     let t = q.trim().trim_end_matches('?').trim();
     let low = t.to_ascii_lowercase();
-    for p in ["how much is ", "how much are ", "convert ", "what is ", "what's "] {
+    for p in [
+        "how much is ",
+        "how much are ",
+        "convert ",
+        "what is ",
+        "what's ",
+    ] {
         if low.get(..p.len()).is_some_and(|s| s == p) {
             return t[p.len()..].trim();
         }
@@ -479,7 +489,8 @@ mod tests {
             "convert 100 usd to inr",
         ] {
             let norm = normalize_money_query(q);
-            let r = try_currency(&norm, &fx).unwrap_or_else(|| panic!("failed to parse: {q} (norm={norm})"));
+            let r = try_currency(&norm, &fx)
+                .unwrap_or_else(|| panic!("failed to parse: {q} (norm={norm})"));
             assert_eq!(r.title, "9,000.00 INR", "query={q} norm={norm}");
         }
         // Commas in amount

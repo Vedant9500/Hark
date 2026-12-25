@@ -157,9 +157,24 @@ fn looks_like_plain_text(q: &str) -> bool {
         return false;
     }
     // Currency symbols
-    if q.chars()
-        .any(|c| matches!(c, '$' | '€' | '£' | '¥' | '￥' | '₹' | '₩' | '₽' | '₺' | '฿' | '₫' | '₱' | '₪' | '৳'))
-    {
+    if q.chars().any(|c| {
+        matches!(
+            c,
+            '$' | '€'
+                | '£'
+                | '¥'
+                | '￥'
+                | '₹'
+                | '₩'
+                | '₽'
+                | '₺'
+                | '฿'
+                | '₫'
+                | '₱'
+                | '₪'
+                | '৳'
+        )
+    }) {
         return false;
     }
     // Bare two-currency pair without digits or connectors (`usd inr`, `eur gbp`).
