@@ -90,6 +90,15 @@ fn main() {
         return;
     }
 
+    // Default to GTK's Cairo renderer before any GTK call or thread spawn.
+    // On hybrid-GPU systems, GTK 4's default Vulkan renderer loads Radeon +
+    // NVIDIA + LLVM drivers and retains ~123 MB of heap (361 MB RSS vs 118 MB
+    // RSS on Cairo, and 91 ms vs 13 ms cold init). Respect an explicit
+    // `GSK_RENDERER` env override so users can opt back into `vulkan`/`gl`.
+    if std::env::var_os("GSK_RENDERER").is_none() {
+        std::env::set_var("GSK_RENDERER", "cairo");
+    }
+
     let app = Application::builder().application_id(APP_ID).build();
     let app_weak = app.downgrade();
     let _hold = app.hold();
