@@ -103,6 +103,8 @@ pub(crate) fn settings_circle_button() -> Button {
     let btn = Button::new();
     btn.add_css_class("hark-menu-circle");
     btn.set_has_frame(false);
+    btn.set_focus_on_click(false);
+    btn.set_can_focus(false);
     btn.set_child(Some(&icon));
     btn.set_tooltip_text(Some("Settings (Ctrl ,)"));
     btn.set_halign(gtk::Align::Start);
@@ -240,6 +242,8 @@ pub(crate) fn action_chip_button(label: &str, keys: &str) -> Button {
     btn.add_css_class("hark-action-chip");
     btn.add_css_class("hark-action-btn");
     btn.set_has_frame(false);
+    btn.set_focus_on_click(false);
+    btn.set_can_focus(false);
     btn.set_valign(gtk::Align::Center);
     btn.set_child(Some(&box_));
     btn

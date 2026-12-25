@@ -68,24 +68,30 @@ fn source_mtime_secs(path: &Path) -> Option<String> {
 /// gdk-pixbuf exposes no chunk API on load, so scan raw chunks by hand:
 /// 8-byte signature, then length/type/body/CRC records.
 fn stored_mtime(thumb: &Path) -> Option<String> {
-    let data = fs::read(thumb).ok()?;
-    const SIG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
-    if data.get(..SIG.len()) != Some(&SIG[..]) {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = fs::File::open(thumb).ok()?;
+    let mut sig = [0u8; 8];
+    f.read_exact(&mut sig).ok()?;
+    if &sig != b"\x89PNG\r\n\x1a\n" {
         return None;
     }
-    let mut off = SIG.len();
-    while data.len() >= off + 8 {
-        let len = u32::from_be_bytes(data[off..off + 4].try_into().ok()?) as usize;
-        let kind = &data[off + 4..off + 8];
-        let body_end = (off + 8).checked_add(len)?;
-        let body = data.get(off + 8..body_end)?;
-        if kind == b"tEXt" {
+    let mut hdr = [0u8; 8];
+    while f.read_exact(&mut hdr).is_ok() {
+        let len = u32::from_be_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]) as i64;
+        let kind = &hdr[4..8];
+        if kind == b"tEXt" && len > 0 && len <= 4096 {
+            let mut body = vec![0u8; len as usize];
+            f.read_exact(&mut body).ok()?;
             let mut parts = body.splitn(2, |&b| b == 0);
             if parts.next()? == b"Thumb::MTime" {
                 return String::from_utf8(parts.next()?.to_vec()).ok();
             }
+            f.seek(SeekFrom::Current(4)).ok()?; // skip CRC
+        } else if kind == b"IEND" {
+            break;
+        } else {
+            f.seek(SeekFrom::Current(len.checked_add(4)?)).ok()?; // skip body + CRC
         }
-        off = body_end.checked_add(4)?; // skip CRC
     }
     None
 }
@@ -141,8 +147,11 @@ pub(crate) fn store_freedesktop_thumbnail(
         return false;
     };
 
-    // Prefer large (256) when either edge is big enough; otherwise normal (128).
-    let (subdir, max_edge) = if width.max(height) >= 192 {
+    // Prefer x-large (512) for crisp instant preview cache hits; fall back to
+    // large (256) and normal (128) per the FreeDesktop thumbnail spec.
+    let (subdir, max_edge) = if width.max(height) >= 384 {
+        ("x-large", 512)
+    } else if width.max(height) >= 192 {
         ("large", 256)
     } else {
         ("normal", 128)

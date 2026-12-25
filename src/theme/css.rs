@@ -130,78 +130,87 @@ pub fn render_with_opacity(
     // Tinycast-style rounded list rows (10px at default 22px shell radius).
     let row_radius = 10u32.min(radius.saturating_sub(4).max(6));
     let icon_size = ui.icon_size.clamp(18, 36);
+    // Snap to standard desktop icon sizes so Papirus/Adwaita/Breeze render
+    // crisp native bitmaps at 1× instead of rescaling (e.g. 26→24).
+    let icon_px = match icon_size {
+        0..=20 => 18,
+        21..=23 => 22,
+        24..=27 => 24,
+        _ => 32,
+    };
 
     let is_light = is_light_theme(&theme.surface_container);
-    // Inset-only shadow. An OUTER shadow here is the square-corner artifact:
-    // the layer surface buffer == the shell's bounding rect (SHELL_INSET 0),
-    // so an outer shadow is clipped everywhere except the four concave corner
-    // regions, where it paints semi-transparent black up to the buffer edge —
-    // a sharp square block over the wallpaper (docs/hyprland-layer-corners.md).
-    let (border, border_soft, shell_shadow) = if is_light {
+    // 3D floating glass panel: single 1px directional lit rim + soft blurred
+    // inner bevel (no sharp `inset 0 1px 0 0` second line beneath the border)
+    // + rounded outer drop shadow inside the `SHELL_INSET` transparent apron.
+    // Shadow alpha stays ≤0.36 so Hyprland's `ignore_alpha` (≥0.38 even at
+    // 0.40 opacity) never blurs the shadow into a square halo.
+    let (border, border_soft, shell_border_colors, shell_sheen, shell_shadow) = if is_light {
         (
-            rgba(&theme.outline_variant, 0.35),
-            "rgba(0, 0, 0, 0.10)".to_string(),
-            "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.72), inset 0 0 0 1px rgba(0, 0, 0, 0.04);",
+            rgba(&theme.outline_variant, 0.22),
+            "rgba(0, 0, 0, 0.08)".to_string(),
+            "rgba(255, 255, 255, 0.85) rgba(0, 0, 0, 0.10) rgba(0, 0, 0, 0.18) rgba(0, 0, 0, 0.10)".to_string(),
+            "linear-gradient(to bottom, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.06) 16%, rgba(255, 255, 255, 0.0) 48%, rgba(0, 0, 0, 0.05) 100%)",
+            "box-shadow: 0 10px 22px -2px rgba(0, 0, 0, 0.22), inset 0 2px 6px 0 rgba(255, 255, 255, 0.65), inset 0 -2px 8px 0 rgba(0, 0, 0, 0.08);",
         )
     } else {
         (
-            "rgba(255, 255, 255, 0.10)".to_string(),
             "rgba(255, 255, 255, 0.08)".to_string(),
-            "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.12), inset 0 0 0 1px rgba(255, 255, 255, 0.03);",
+            "rgba(255, 255, 255, 0.06)".to_string(),
+            "rgba(255, 255, 255, 0.18) rgba(255, 255, 255, 0.08) rgba(255, 255, 255, 0.04) rgba(255, 255, 255, 0.08)".to_string(),
+            "linear-gradient(to bottom, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0.018) 18%, rgba(0, 0, 0, 0.0) 50%, rgba(0, 0, 0, 0.08) 100%)",
+            "box-shadow: 0 10px 22px -2px rgba(0, 0, 0, 0.36), inset 0 2px 6px 0 rgba(255, 255, 255, 0.09), inset 0 -2px 8px 0 rgba(0, 0, 0, 0.30);",
         )
     };
-    // Selected-row bevel: single-scanline inset top light, zero blur.
+    // Selected-row bevel: subtle top glint only, zero blur.
     let row_bevel = if is_light {
-        "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.55);"
+        "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.45);"
     } else {
-        "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.07);"
+        "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.04);"
     };
-    // Elevated frosted-glass pill/circle tokens (modeled on Tinycast's
-    // floating Liquid Glass controls: lifted body, bright top specular rim,
-    // soft bottom reflection, and grounded outer drop shadow).
-    let (pill_bg, pill_gradient, pill_border, pill_shadow, pill_keycap_bg, pill_keycap_border) =
+    // Elevated floating-glass pill/circle tokens: calm surface lift + single
+    // specular rim + soft drop shadow, without nested wireframe outlines.
+    let (pill_bg, pill_gradient, pill_border, pill_hover_gradient, pill_hover_border, pill_shadow, pill_keycap_bg, _pill_keycap_border) =
         if is_light {
             (
-                "rgba(255, 255, 255, 0.94)".to_string(),
-                "linear-gradient(to bottom, rgba(255, 255, 255, 0.95), rgba(242, 242, 246, 0.92))",
-                "rgba(0, 0, 0, 0.12)",
-                "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 1.0), 0 4px 12px rgba(0, 0, 0, 0.14), 0 1px 2px rgba(0, 0, 0, 0.08);",
-                "rgba(0, 0, 0, 0.06)",
-                "rgba(0, 0, 0, 0.12)",
+                "rgba(255, 255, 255, 0.92)".to_string(),
+                "linear-gradient(to bottom, rgba(255, 255, 255, 0.95), rgba(242, 242, 246, 0.90))",
+                "rgba(0, 0, 0, 0.09)",
+                "linear-gradient(to bottom, rgba(255, 255, 255, 1.0), rgba(235, 235, 242, 0.96))",
+                "rgba(0, 0, 0, 0.16)",
+                "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.95), 0 4px 12px rgba(0, 0, 0, 0.12);",
+                "rgba(0, 0, 0, 0.07)",
+                "transparent",
             )
         } else {
-            // Mix surface_container slightly brighter (+18%) so the pill
-            // genuinely lifts off the dark panel instead of blending in.
             let (r, g, b) = rgb_bytes(&theme.surface_container_high);
-            let lift = |c: u8| -> u8 { c.saturating_add(24) };
+            let lift = |c: u8| -> u8 { c.saturating_add(22) };
             (
-                format!("rgba({}, {}, {}, 0.94)", lift(r), lift(g), lift(b)),
-                "linear-gradient(to bottom, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.02) 48%, rgba(0, 0, 0, 0.08) 100%)",
-                "rgba(255, 255, 255, 0.16)",
-                "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.24), inset 0 -1px 0 0 rgba(255, 255, 255, 0.08), 0 5px 16px rgba(0, 0, 0, 0.48), 0 1px 3px rgba(0, 0, 0, 0.36);",
-                "rgba(255, 255, 255, 0.07)",
-                "rgba(255, 255, 255, 0.15)",
+                format!("rgba({}, {}, {}, 0.92)", lift(r), lift(g), lift(b)),
+                "linear-gradient(to bottom, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.02))",
+                "rgba(255, 255, 255, 0.10)",
+                "linear-gradient(to bottom, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.06))",
+                "rgba(255, 255, 255, 0.22)",
+                "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.18), 0 5px 14px rgba(0, 0, 0, 0.38);",
+                "rgba(255, 255, 255, 0.10)",
+                "transparent",
             )
         };
     let keycap_bg = if is_light {
-        "rgba(0, 0, 0, 0.06)"
+        "rgba(0, 0, 0, 0.07)"
     } else {
-        "rgba(255, 255, 255, 0.08)"
+        "rgba(255, 255, 255, 0.10)"
     };
-    let keycap_border = if is_light {
-        "rgba(0, 0, 0, 0.16)"
-    } else {
-        "rgba(255, 255, 255, 0.18)"
-    };
+    let _keycap_border = "transparent";
     let card_fill = if is_light {
         "rgba(0, 0, 0, 0.04)"
     } else {
         "rgba(255, 255, 255, 0.05)"
     };
     let card_stroke = if is_light {
-        "rgba(0, 0, 0, 0.08)"
+        "rgba(0, 0, 0, 0.05)"
     } else {
-        "rgba(255, 255, 255, 0.09)"
+        "rgba(255, 255, 255, 0.05)"
     };
     let secondary_ink = if is_light {
         "rgba(0, 0, 0, 0.58)"
@@ -228,7 +237,6 @@ pub fn render_with_opacity(
     // Elevation comes from the lighter `surface_container_high` fill, not alpha.
     let popover_bg = rgba(&theme.surface_container_high, 1.0);
     let popover_bg_solid = rgba(&theme.surface_container_high, 1.0);
-    let search_bg = rgba(&theme.surface_container_high, (base + 0.05).min(1.0));
     let hover_bg = if is_light {
         "rgba(0, 0, 0, 0.045)".to_string()
     } else {
@@ -241,11 +249,7 @@ pub fn render_with_opacity(
     } else {
         "rgba(255, 255, 255, 0.10)".to_string()
     };
-    let row_selected_border = if is_light {
-        "rgba(0, 0, 0, 0.06)".to_string()
-    } else {
-        "rgba(255, 255, 255, 0.07)".to_string()
-    };
+    let row_selected_border = "transparent".to_string();
     let hint = &theme.on_surface_variant;
     let empty = &theme.on_surface_variant;
     let on_surface = &theme.on_surface;
@@ -257,11 +261,11 @@ pub fn render_with_opacity(
     let placeholder = rgba(&theme.on_surface, 0.55);
     let icon_color = rgba(&theme.on_surface, 0.62);
 
-    // Scaled type sizes (base @ scale 1.0).
-    let fs = |px: f32| -> String { format!("{:.1}px", px * scale) };
+    // Scaled type sizes snapped to whole pixels (prevents soft stems at 1×).
+    let fs = |px: f32| -> String { format!("{:.1}px", (px * scale).round()) };
     let search_fs = fs(19.0);
     let title_fs = fs(14.0);
-    let subtitle_fs = fs(12.5);
+    let subtitle_fs = fs(12.0);
     let badge_fs = fs(12.0);
     let preview_title_fs = fs(13.0);
     let preview_meta_fs = fs(11.0);
@@ -306,9 +310,7 @@ window.hark-window .hark-shell stack > * {{
   background-image: none;
 }}
 
-/* Panel shell — single rounded card with dual-layer glass rim highlight.
-   Subtle vertical shade (one static gradient, no blur): top catches light,
-   bottom grounds the card so the list reads as sitting INSIDE it. */
+/* Panel shell — single 1px directional lit rim + soft vertical glass sheen. */
 window.hark-window .hark-shell {{
   background-color: {shell_bg};
   /* GTK 4.24 advertises ext-background-effect-v1 and only registers a blur
@@ -316,8 +318,9 @@ window.hark-window .hark-shell {{
      (radius = 2 * blur sigma). Without this the compositor sees an empty
      region and CLayerSurface::shouldBlur() ignores the layer rule entirely. */
   backdrop-filter: blur(20px);
-  background-image: none;
+  background-image: {shell_sheen};
   border: 1px solid {border};
+  border-color: {shell_border_colors};
   border-radius: {radius}px;
   {shell_shadow}
   padding: 0;
@@ -441,7 +444,6 @@ window.hark-window .hark-body {{
   padding: 0;
   background-color: transparent;
   min-height: 480px;
-  transition: min-height 180ms ease;
 }}
 
 /* Compact idle: body is hidden; kill min-height so shell hugs search+footer */
@@ -537,7 +539,7 @@ window.hark-window .hark-preview-meta-block {{
 /* Tinycast-style Information key/value inspector table */
 window.hark-window .hark-info-header {{
   color: {secondary_ink};
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   padding: 4px 0 4px 0;
 }}
@@ -558,13 +560,13 @@ window.hark-window .hark-info-row {{
 
 window.hark-window .hark-info-key {{
   color: {secondary_ink};
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 400;
 }}
 
 window.hark-window .hark-info-val {{
   color: {on_surface};
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   font-feature-settings: "tnum" 1;
 }}
@@ -630,7 +632,7 @@ window.hark-window .hark-define-title {{
 }}
 
 window.hark-window .hark-define-meta {{
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   color: {secondary_ink};
   padding-bottom: 6px;
@@ -703,8 +705,8 @@ window.hark-window .hark-row-icon {{
   padding: 0;
   margin-right: 2px;
   opacity: 1;
-  min-width: {icon_size}px;
-  min-height: {icon_size}px;
+  min-width: {icon_px}px;
+  min-height: {icon_px}px;
 }}
 
 window.hark-window .hark-scroll {{
@@ -834,7 +836,7 @@ window.hark-window .hark-results > row.hark-conv-row:selected:hover {{
 
 window.hark-window .hark-conv-card {{
   background-color: {card_fill};
-  border: 1px solid {card_stroke};
+  border: 1px solid transparent;
   {row_bevel}
   border-radius: 12px;
   padding: 20px 16px 18px 16px;
@@ -910,7 +912,7 @@ window.hark-window .hark-conv-badge {{
 
 window.hark-window .hark-conv-freshness {{
   color: {tertiary_ink};
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 400;
   padding-top: 6px;
 }}
@@ -931,13 +933,19 @@ window.hark-window .hark-menu-circle {{
   min-width: 36px;
   min-height: 36px;
   padding: 0;
+  outline: none;
   color: {on_surface};
   transition: background-color 120ms ease, border-color 120ms ease;
 }}
 
+window.hark-window .hark-menu-circle:focus,
+window.hark-window .hark-menu-circle:focus-visible {{
+  outline: none;
+}}
+
 window.hark-window .hark-menu-circle:hover {{
-  background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.06));
-  border-color: rgba(255, 255, 255, 0.24);
+  background-image: {pill_hover_gradient};
+  border-color: {pill_hover_border};
 }}
 
 window.hark-window .hark-menu-circle-icon {{
@@ -955,7 +963,7 @@ window.hark-window .hark-footer-pill {{
   {pill_shadow}
   border-radius: 999px;
   min-height: 36px;
-  padding: 0 9px 0 15px;
+  padding: 0 7px 0 15px;
 }}
 
 window.hark-window .hark-footer-primary {{
@@ -964,7 +972,7 @@ window.hark-window .hark-footer-primary {{
 
 window.hark-window .hark-footer-action {{
   color: {on_surface};
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   opacity: 0.98;
   min-height: 20px;
@@ -972,17 +980,17 @@ window.hark-window .hark-footer-action {{
 }}
 
 window.hark-window .hark-footer-actions {{
-  padding: 2px 6px;
+  padding: 2px 6px 2px 8px;
   border-radius: 999px;
 }}
 
 window.hark-window .hark-footer-pill .hark-keycap {{
   background-color: {pill_keycap_bg};
   color: {secondary_ink};
-  border: 1px solid {pill_keycap_border};
+  border: none;
   border-radius: 6px;
   padding: 0 6px;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 500;
   min-width: 20px;
   min-height: 20px;
@@ -999,12 +1007,12 @@ window.hark-window .hark-keycap-glyph {{
 }}
 
 window.hark-window .hark-keycap {{
-  background-color: transparent;
+  background-color: {keycap_bg};
   color: {secondary_ink};
-  border: 1px solid {keycap_border};
+  border: none;
   border-radius: 6px;
   padding: 1px 5px;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 500;
   min-width: 18px;
   min-height: 18px;
@@ -1020,8 +1028,15 @@ window.hark-window .hark-action-btn {{
   background-color: transparent;
   border: none;
   box-shadow: none;
+  outline: none;
   padding: 3px 8px;
   border-radius: 999px;
+}}
+
+window.hark-window .hark-action-btn:focus,
+window.hark-window .hark-action-btn:focus-visible {{
+  outline: none;
+  box-shadow: none;
 }}
 
 window.hark-window .hark-action-btn:hover {{
@@ -1030,7 +1045,7 @@ window.hark-window .hark-action-btn:hover {{
 
 window.hark-window .hark-action-label {{
   color: {secondary_ink};
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   min-height: 20px;
   padding: 0;
@@ -1082,12 +1097,13 @@ popover.hark-action-panel > contents,
 .hark-action-panel-keycap {{
   background-color: {keycap_bg};
   color: {secondary_ink};
-  border: 1px solid {keycap_border};
-  border-radius: 5px;
-  padding: 1px 5px;
-  font-size: 10.5px;
+  border: none;
+  border-radius: 6px;
+  padding: 0 5px;
+  font-size: 11px;
   font-weight: 500;
-  min-width: 16px;
+  min-width: 18px;
+  min-height: 18px;
 }}
 
 /* Open With sits over previews — denser single fill */
@@ -1169,9 +1185,10 @@ button.hark-action-panel-row:hover {{
 .hark-action-panel-list > row:selected:hover,
 button.hark-action-panel-row.selected,
 button.hark-action-panel-row.selected:hover,
-button.hark-action-panel-row:focus {{
-  background-color: {selected_bg};
-  border: 1px solid {border};
+button.hark-action-panel-row:focus,
+button.hark-action-panel-row:focus-visible {{
+  background-color: {row_selected_bg};
+  border: 1px solid transparent;
   {row_bevel}
   outline: none;
   box-shadow: none;
@@ -1276,18 +1293,18 @@ window.hark-window .hark-settings-nav-col {{
 window.hark-window .hark-settings-search {{
   background-color: {hover_bg};
   color: {on_surface};
-  border: 1px solid {card_stroke};
+  border: none;
   border-radius: 10px;
   padding: 5px 10px;
   min-height: 28px;
-  font-size: 12.5px;
+  font-size: 13px;
   caret-color: {primary};
   outline: none;
   box-shadow: none;
 }}
 
-window.hark-window .hark-settings-search:focus {{
-  border-color: {pill_border};
+window.hark-window .hark-settings-search:focus,
+window.hark-window .hark-settings-search:focus-visible {{
   background-color: {row_selected_bg};
   outline: none;
   box-shadow: none;
@@ -1404,7 +1421,7 @@ window.hark-window .hark-settings-body {{
 window.hark-window .hark-settings-page-title {{
   color: {on_surface};
   font-size: 18px;
-  font-weight: 650;
+  font-weight: 600;
   letter-spacing: -0.2px;
 }}
 
@@ -1424,7 +1441,7 @@ window.hark-window .hark-settings-section {{
 
 window.hark-window .hark-settings-card {{
   background-color: {card_fill};
-  border: 1px solid {card_stroke};
+  border: none;
   border-radius: 12px;
   padding: 0;
 }}
@@ -1436,7 +1453,7 @@ window.hark-window .hark-settings-card > separator {{
 }}
 
 window.hark-window .hark-settings-list {{
-  min-height: 40px;
+  min-height: 0;
 }}
 
 window.hark-window .hark-settings-list-row {{
@@ -1452,7 +1469,7 @@ window.hark-window .hark-settings-list-label {{
 
 window.hark-window .hark-settings-list-sub {{
   color: {tertiary_ink};
-  font-size: 11.5px;
+  font-size: 12px;
 }}
 
 window.hark-window .hark-settings-card-footer {{
@@ -1467,12 +1484,22 @@ window.hark-window .hark-settings-stepper-val {{
 }}
 
 window.hark-window .hark-settings-entry {{
-  background-color: {search_bg};
+  background-color: {hover_bg};
   color: {on_surface};
-  border: 1px solid {border_soft};
+  border: none;
   border-radius: 8px;
   padding: 6px 10px;
   min-height: 28px;
+  outline: none;
+  box-shadow: none;
+  caret-color: {primary};
+}}
+
+window.hark-window .hark-settings-entry:focus,
+window.hark-window .hark-settings-entry:focus-visible {{
+  background-color: {row_selected_bg};
+  outline: none;
+  box-shadow: none;
 }}
 
 window.hark-window .hark-settings-btn {{
@@ -1480,17 +1507,26 @@ window.hark-window .hark-settings-btn {{
   color: {on_surface};
   border-radius: 8px;
   padding: 4px 10px;
-  border: 1px solid {card_stroke};
-  font-size: 12.5px;
+  min-height: 28px;
+  border: none;
+  outline: none;
+  box-shadow: none;
+  font-size: 12px;
+}}
+
+window.hark-window .hark-settings-btn:focus,
+window.hark-window .hark-settings-btn:focus-visible {{
+  outline: none;
+  box-shadow: none;
 }}
 
 window.hark-window .hark-settings-btn:hover {{
   background-color: {row_selected_bg};
-  border-color: {pill_border};
 }}
 
 window.hark-window .hark-settings-icon-btn {{
   min-width: 28px;
+  min-height: 24px;
   padding: 2px 8px;
   font-size: 14px;
 }}
@@ -1500,7 +1536,16 @@ window.hark-window .hark-settings-primary {{
   color: {on_surface};
   font-weight: 500;
   padding: 5px 12px;
-  border: 1px solid {pill_border};
+  border: none;
+  {row_bevel}
+}}
+
+window.hark-window .hark-settings-primary:hover {{
+  background-color: {selected_bg};
+}}
+
+window.hark-window .hark-settings-done {{
+  min-height: 0;
 }}
 
 window.hark-window .hark-settings-link {{
@@ -1508,7 +1553,15 @@ window.hark-window .hark-settings-link {{
   font-size: 11px;
   background: none;
   border: none;
+  outline: none;
+  box-shadow: none;
   padding: 0 6px;
+}}
+
+window.hark-window .hark-settings-link:focus,
+window.hark-window .hark-settings-link:focus-visible {{
+  outline: none;
+  box-shadow: none;
 }}
 
 window.hark-window .hark-settings-link:hover {{
@@ -1519,11 +1572,19 @@ window.hark-window .hark-settings-check,
 window.hark-window .hark-settings-radio {{
   color: {on_surface};
   margin: 0;
+  outline: none;
 }}
 
 window.hark-window checkbutton {{
   color: {on_surface};
   margin: 0;
+  outline: none;
+}}
+
+window.hark-window checkbutton:focus,
+window.hark-window checkbutton:focus-visible {{
+  outline: none;
+  box-shadow: none;
 }}
 
 window.hark-window checkbutton label {{

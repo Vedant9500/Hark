@@ -49,7 +49,11 @@ pub(crate) const COMPACT_WINDOW_HEIGHT: i32 = 110;
 /// Extra transparent margin around the rounded shell (for soft drop-shadow).
 /// Keep at 0 — a non-zero square inset reads as "padding" on Sway/Hyprland
 /// because the layer surface is rectangular while the card is rounded.
-const SHELL_INSET: i32 = 0;
+/// Transparent shadow apron around the rounded card so GSK draws a real
+/// outer drop shadow without clipping to square buffer corners. The shadow's
+/// max alpha (≤0.36) stays strictly below `ignore_alpha` (≥0.38 even at the
+/// 0.40 opacity floor), so Hyprland blurs only the card interior.
+pub(crate) const SHELL_INSET: i32 = 36;
 /// Debounce keystrokes before search + async deep (cuts typing CPU spikes).
 /// 40ms felt jumpy — every intermediate prefix like `1` → `10` flashed
 /// `No results for "1"`. 75ms coalesces fast typing while staying snappy.
@@ -202,7 +206,7 @@ pub struct Launcher {
     /// invisible warm ghost from a real show, so toggle reads this instead.
     vis: Rc<Cell<Vis>>,
     stack: Stack,
-    settings: SettingsPanel,
+    settings: Rc<RefCell<Option<SettingsPanel>>>,
     in_settings: Rc<Cell<bool>>,
     footer_action: FooterPrimary,
     preview: Rc<PreviewPanel>,
@@ -232,6 +236,8 @@ pub struct Launcher {
     empty_delay: Rc<RefCell<Option<glib::SourceId>>>,
     /// Pending fade-out timer for the app-side close pop.
     hide_delay: Rc<RefCell<Option<glib::SourceId>>>,
+    /// Pending entrance-class cleanup timer (cancelled on rapid reopen).
+    anim_in_timer: Rc<RefCell<Option<glib::SourceId>>>,
     /// Pending ghost warm-up settle timer (cancelled when a press promotes).
     warm_delay: Rc<RefCell<Option<glib::SourceId>>>,
     /// Pending deferred `preview.clear()` armed by `hide()` (cancelled by `show()`).
@@ -270,6 +276,10 @@ impl Launcher {
         shell.set_halign(gtk::Align::Fill);
         shell.set_valign(gtk::Align::Fill);
         shell.set_size_request(WINDOW_WIDTH, -1);
+        shell.set_margin_top(SHELL_INSET);
+        shell.set_margin_bottom(SHELL_INSET);
+        shell.set_margin_start(SHELL_INSET);
+        shell.set_margin_end(SHELL_INSET);
         // Clip children to the rounded shell allocation (border-radius aware).
         shell.set_overflow(gtk::Overflow::Hidden);
 
@@ -321,7 +331,7 @@ impl Launcher {
         let body_revealer = gtk::Revealer::new();
         body_revealer.add_css_class("hark-body-revealer");
         body_revealer.set_transition_type(gtk::RevealerTransitionType::SlideDown);
-        body_revealer.set_transition_duration(220);
+        body_revealer.set_transition_duration(180);
         body_revealer.set_hexpand(true);
         body_revealer.set_vexpand(false);
         body_revealer.set_reveal_child(true);
@@ -518,11 +528,11 @@ impl Launcher {
             );
         }
 
-        // ========== SETTINGS VIEW ==========
-        let settings = SettingsPanel::new(engine.clone(), theme.clone());
+        // ========== SETTINGS VIEW (lazy-built on first open) ==========
+        // Defers building all 8 pages + `discover_mounts()` off cold launch.
+        let settings: Rc<RefCell<Option<SettingsPanel>>> = Rc::new(RefCell::new(None));
 
         stack.add_named(&search_view, Some("search"));
-        stack.add_named(settings.widget(), Some("settings"));
         stack.set_visible_child_name("search");
 
         shell.append(&stack);
@@ -550,9 +560,23 @@ impl Launcher {
                     row.set_header(Option::<&gtk::Widget>::None);
                     return;
                 };
+                let is_first = before.is_none();
+                // Reuse existing header Label instead of allocating a new widget
+                // on every `invalidate_headers()` pass.
+                if let Some(existing) = row.header().and_then(|w| w.downcast::<Label>().ok()) {
+                    if existing.text().as_str() != title {
+                        existing.set_text(title);
+                    }
+                    if is_first {
+                        existing.add_css_class("hark-section-first");
+                    } else {
+                        existing.remove_css_class("hark-section-first");
+                    }
+                    return;
+                }
                 let header = Label::new(Some(title));
                 header.add_css_class("hark-section-header");
-                if before.is_none() {
+                if is_first {
                     header.add_css_class("hark-section-first");
                 }
                 header.set_halign(gtk::Align::Start);
@@ -613,6 +637,7 @@ impl Launcher {
         // Pending fade-out timer for the app-side close pop (compositor
         // layer animation is off — no_anim — because it ghosts on resize).
         let hide_delay: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
+        let anim_in_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
         // Pending ghost warm-up settle timer (W3).
         let warm_delay: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
         let preview_clear: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
@@ -759,16 +784,35 @@ impl Launcher {
             }
         });
 
+        type CloseSettingsSlot = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
+        let close_settings_slot: CloseSettingsSlot = Rc::new(RefCell::new(None));
         let open_settings = {
             let stack = stack.clone();
             let in_settings = in_settings.clone();
-            let settings_nav = settings.nav.clone();
+            let settings = settings.clone();
+            let engine = engine.clone();
+            let theme = theme.clone();
+            let close_settings_slot = close_settings_slot.clone();
+            let action_panel_s = action_panel.clone();
             let shell_frz = shell.clone();
-            let settings_root = settings.widget().clone();
             let window_s = window.clone();
             let shell_s = shell.clone();
             let size_anim_s = size_anim.clone();
             Rc::new(move || {
+                action_panel_s.close();
+                let (settings_nav, settings_root) = {
+                    let mut slot = settings.borrow_mut();
+                    let panel = slot.get_or_insert_with(|| {
+                        let p = SettingsPanel::new(engine.clone(), theme.clone());
+                        if let Some(close_cb) = close_settings_slot.borrow().clone() {
+                            p.set_on_done(move || close_cb());
+                        }
+                        p.refresh_status();
+                        stack.add_named(p.widget(), Some("settings"));
+                        p
+                    });
+                    (panel.nav.clone(), panel.widget().clone())
+                };
                 in_settings.set(true);
                 // Freeze the footprint: the stack is vhomogeneous=false, so
                 // the window follows the visible child's natural height —
@@ -885,10 +929,7 @@ impl Launcher {
             })
         };
 
-        settings.set_on_done({
-            let close_settings = close_settings.clone();
-            move || close_settings()
-        });
+        *close_settings_slot.borrow_mut() = Some(close_settings.clone());
 
         {
             let open_settings = open_settings.clone();
@@ -983,6 +1024,18 @@ impl Launcher {
                 }
             })
         };
+
+        {
+            let ignore_focus_loss = ignore_focus_loss.clone();
+            let in_settings = in_settings.clone();
+            let search = search.clone();
+            action_panel.set_on_dismissed(Rc::new(move || {
+                ignore_focus_loss.set(false);
+                if !in_settings.get() {
+                    search.grab_focus_without_selecting();
+                }
+            }));
+        }
 
         {
             let open_action_panel = open_action_panel.clone();
@@ -1141,7 +1194,16 @@ impl Launcher {
             let actions_chip = actions_chip.clone();
             let shell_esc = shell.clone();
             let hide_delay_esc = hide_delay.clone();
-            let dismiss_settings_overlay = settings.dismiss_overlay_handle();
+            let dismiss_settings_overlay = {
+                let settings = settings.clone();
+                move || {
+                    settings
+                        .borrow()
+                        .as_ref()
+                        .map(|s| s.dismiss_overlay_handle()())
+                        .unwrap_or(false)
+                }
+            };
 
             key.connect_key_pressed(move |_, keyval, _keycode, state| {
                 if in_settings.get() {
@@ -1596,6 +1658,7 @@ impl Launcher {
             prev_query,
             empty_delay,
             hide_delay,
+            anim_in_timer,
             warm_delay,
             preview_clear,
             size_anim,
@@ -1727,10 +1790,15 @@ impl Launcher {
         self.stack.set_visible_child_name("search");
         self.session_queries.borrow_mut().clear();
         self.search.set_text("");
-        // Pick up apps installed while the daemon was already running.
-        // Desktop scan is cheap; without this, new .desktop entries only
-        // appear after the 45m periodic refresh or a full restart.
-        self.engine.reload_apps();
+        // `set_text("")` fires `connect_changed` when the query was non-empty,
+        // arming a debounced refresh. Cancel it so we don't rebuild twice.
+        if let Some(id) = self.search_debounce.borrow_mut().take() {
+            id.remove();
+        }
+        // Pick up apps installed while the daemon was already running — off the
+        // GTK main thread and throttled so rapid toggles never block on 100+
+        // `.desktop` file parses before `present()`.
+        spawn_reload_apps_throttled(&self.engine);
         // Refresh cached appearance from config (settings may have changed while hidden).
         let ui = self.engine.config().snapshot().ui.clone();
         self.ui_icon_size.set(ui.icon_size as i32);
@@ -1765,23 +1833,33 @@ impl Launcher {
             Some(&self.shell),
             Some(&self.size_anim),
         );
-        self.settings.refresh_status();
+        if let Some(settings) = self.settings.borrow().as_ref() {
+            settings.refresh_status();
+        }
         // W3: real shows take the keyboard; the ghost maps with `None` so an
         // invisible surface can never steal focus from the user.
         match kind {
             ShowKind::Real => set_keyboard_mode_exclusive(&self.window),
             ShowKind::Warm => set_keyboard_mode_none(&self.window),
         }
-        self.window.set_visible(true);
-        self.window.present();
-        // Entrance pop inside the surface — compositor layer animation is
-        // off (`no_anim`) because box interpolation ghosts on resize.
+        // Arm entrance pop *before* mapping so frame 0 starts at opacity 0 /
+        // scale 0.96 instead of flashing full-opacity before animating in.
+        if let Some(id) = self.anim_in_timer.borrow_mut().take() {
+            id.remove();
+        }
         self.shell.remove_css_class("hark-anim-in");
         self.shell.add_css_class("hark-anim-in");
+        self.window.set_visible(true);
+        self.window.present();
         let shell_in = self.shell.clone();
-        glib::timeout_add_local_once(std::time::Duration::from_millis(240), move || {
-            shell_in.remove_css_class("hark-anim-in");
-        });
+        let anim_slot = self.anim_in_timer.clone();
+        *self.anim_in_timer.borrow_mut() = Some(glib::timeout_add_local_once(
+            std::time::Duration::from_millis(240),
+            move || {
+                *anim_slot.borrow_mut() = None;
+                shell_in.remove_css_class("hark-anim-in");
+            },
+        ));
         if kind == ShowKind::Real {
             self.search.grab_focus();
         }
@@ -1833,6 +1911,7 @@ impl Launcher {
                 // populated — never blank it.
                 if !window.is_visible() {
                     preview.clear();
+                    preview.trim_caches(4);
                 }
             },
         ));
@@ -2374,13 +2453,18 @@ fn run_secondary_action<F: Fn() + 'static>(
         move |spec: ActionSpec| {
             let outcome = engine.execute(&spec.action);
             match outcome {
-                ExecuteOutcome::OpenSettings => open_settings(),
+                ExecuteOutcome::OpenSettings => {
+                    ignore_focus_loss.set(false);
+                    open_settings();
+                }
                 ExecuteOutcome::SetQuery(q) => {
+                    ignore_focus_loss.set(false);
                     search.set_text(&q);
                     search.set_position(-1);
                     search.grab_focus_without_selecting();
                 }
                 ExecuteOutcome::Launched => {
+                    ignore_focus_loss.set(false);
                     if should_learn(item_kind, Some(spec.id)) {
                         let final_q = search.text().to_string();
                         let recent: Vec<String> =
@@ -2391,6 +2475,7 @@ fn run_secondary_action<F: Fn() + 'static>(
                     window.set_visible(false);
                 }
                 ExecuteOutcome::Refresh => {
+                    ignore_focus_loss.set(false);
                     // Drop the trashed row immediately so the UI feels responsive
                     // even if the on-disk index still lists the path briefly.
                     {
@@ -2442,6 +2527,7 @@ fn run_secondary_action<F: Fn() + 'static>(
                     );
                 }
                 ExecuteOutcome::TogglePreview => {
+                    ignore_focus_loss.set(false);
                     preview.toggle_user_hidden();
                     // Re-apply current selection so the panel shows again when un-hidden.
                     let sel = selected.get();
@@ -2706,17 +2792,24 @@ fn apply_body_chrome(
     } else {
         COMPACT_WINDOW_HEIGHT
     };
+    let size_changed = match shell {
+        Some(sh) => sh.width_request() != target_w || sh.height_request() != target_h,
+        None => false,
+    };
     match (window, shell, size_anim) {
         (Some(win), Some(sh), Some(anim)) => anim.glide(win, sh, target_w, target_h),
-        (Some(win), Some(sh), None) => {
-            win.set_size_request(target_w, target_h);
+        (Some(win), Some(sh), None) if size_changed => {
+            let pad = SHELL_INSET * 2;
+            win.set_size_request(target_w + pad, target_h + pad);
             sh.set_size_request(target_w, target_h);
         }
         _ => {}
     }
-    body.queue_resize();
-    if let Some(sh) = shell {
-        sh.queue_resize();
+    if was_shown != show_body || size_changed {
+        body.queue_resize();
+        if let Some(sh) = shell {
+            sh.queue_resize();
+        }
     }
 }
 
@@ -3161,19 +3254,21 @@ fn refresh_results(
             s.set_visible(!no_hits);
         }
 
+        selected.set(0);
+        *prev_query.borrow_mut() = query.to_string();
         {
+            let is_empty = found.is_empty();
+            // Store before `pool.apply` so its `invalidate_headers()` sees the
+            // new results instead of needing a second invalidation pass.
+            *results.borrow_mut() = found;
+            let rs = results.borrow();
             let mut pool = row_pool.borrow_mut();
-            if found.is_empty() {
+            if is_empty {
                 pool.clear(list);
             } else {
-                pool.apply(list, &found, icon_size, symbolic_icons, None);
+                pool.apply(list, &rs, icon_size, symbolic_icons, None);
             }
         }
-
-        selected.set(0);
-        *results.borrow_mut() = found;
-        *prev_query.borrow_mut() = query.to_string();
-        list.invalidate_headers();
 
         if let Some(row) = row_pool.borrow().row_at(0).cloned() {
             suppress_select.set(true);
@@ -4077,32 +4172,92 @@ fn hypr_pointer_monitor() -> Option<HyprMonitorInfo> {
     focused_or_first(&mons)
 }
 
-/// Cached Hyprland monitor topology (5s TTL). The topology rarely changes
-/// between toggles, so cache it and avoid blocking process spawns on the hotkey
-/// presentation path.
+/// Refresh `.desktop` entries off the GTK main thread, throttled so rapid
+/// hotkey toggles never pile up redundant directory scans.
+fn spawn_reload_apps_throttled(engine: &Arc<Engine>) {
+    const MIN_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
+    static IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+    static LAST_RUN: OnceLock<Mutex<Option<std::time::Instant>>> = OnceLock::new();
+
+    let last = LAST_RUN.get_or_init(|| Mutex::new(None));
+    if let Some(at) = *last.lock().unwrap_or_else(|p| p.into_inner()) {
+        if at.elapsed() < MIN_INTERVAL {
+            return;
+        }
+    }
+    if IN_FLIGHT
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+        .is_err()
+    {
+        return;
+    }
+    *last.lock().unwrap_or_else(|p| p.into_inner()) = Some(std::time::Instant::now());
+    let engine = engine.clone();
+    std::thread::spawn(move || {
+        engine.reload_apps();
+        IN_FLIGHT.store(false, Ordering::Release);
+    });
+}
+
+/// Cached Hyprland monitor topology (30s TTL; stale cache refreshes off-thread
+/// so the hotkey presentation path never blocks on `hyprctl monitors -j`).
 #[cfg(feature = "layer-shell")]
 fn fetch_hypr_monitors() -> Option<Vec<HyprMonitorInfo>> {
-    const TTL: Duration = Duration::from_secs(5);
+    const TTL: Duration = Duration::from_secs(30);
     type TopologyCache = OnceLock<Mutex<Option<(Instant, Vec<HyprMonitorInfo>)>>>;
     static CACHE: TopologyCache = OnceLock::new();
+    static REFRESHING: AtomicBool = AtomicBool::new(false);
     let cache = CACHE.get_or_init(|| Mutex::new(None));
-    {
-        let g = cache.lock().unwrap();
-        if let Some((at, mons)) = g.as_ref() {
-            if at.elapsed() < TTL && !mons.is_empty() {
-                return Some(mons.clone());
-            }
+    let cached = {
+        let g = cache.lock().unwrap_or_else(|p| p.into_inner());
+        g.clone()
+    };
+    if let Some((at, mons)) = cached {
+        if at.elapsed() >= TTL
+            && REFRESHING
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+                .is_ok()
+        {
+            std::thread::spawn(move || {
+                if let Some(fresh) = query_hypr_monitors() {
+                    if let Some(c) = CACHE.get() {
+                        *c.lock().unwrap_or_else(|p| p.into_inner()) =
+                            Some((Instant::now(), fresh));
+                    }
+                }
+                REFRESHING.store(false, Ordering::Release);
+            });
+        }
+        if !mons.is_empty() {
+            return Some(mons);
         }
     }
 
-    let mon_out = std::process::Command::new("hyprctl")
-        .args(["monitors", "-j"])
-        .output()
-        .ok()?;
-    if !mon_out.status.success() {
-        return None;
-    }
-    let v: serde_json::Value = serde_json::from_slice(&mon_out.stdout).ok()?;
+    let mons = query_hypr_monitors()?;
+    *cache.lock().unwrap_or_else(|p| p.into_inner()) = Some((Instant::now(), mons.clone()));
+    Some(mons)
+}
+
+#[cfg(feature = "layer-shell")]
+fn query_hypr_monitors() -> Option<Vec<HyprMonitorInfo>> {
+    #[cfg(unix)]
+    let raw = crate::hypr_ipc("j/monitors");
+    #[cfg(not(unix))]
+    let raw: Option<String> = None;
+
+    let v: serde_json::Value = match raw {
+        Some(s) => serde_json::from_str(&s).ok()?,
+        None => {
+            let mon_out = std::process::Command::new("hyprctl")
+                .args(["monitors", "-j"])
+                .output()
+                .ok()?;
+            if !mon_out.status.success() {
+                return None;
+            }
+            serde_json::from_slice(&mon_out.stdout).ok()?
+        }
+    };
     let arr = v.as_array()?;
 
     let mons: Vec<HyprMonitorInfo> = arr
@@ -4120,11 +4275,7 @@ fn fetch_hypr_monitors() -> Option<Vec<HyprMonitorInfo>> {
             })
         })
         .collect();
-    if mons.is_empty() {
-        return None;
-    }
-    *cache.lock().unwrap() = Some((Instant::now(), mons.clone()));
-    Some(mons)
+    (!mons.is_empty()).then_some(mons)
 }
 
 #[cfg(feature = "layer-shell")]
@@ -4137,18 +4288,26 @@ fn focused_or_first(mons: &[HyprMonitorInfo]) -> Option<HyprMonitorInfo> {
 
 #[cfg(feature = "layer-shell")]
 fn hypr_cursor_pos() -> Option<(i32, i32)> {
+    let parse_json = |s: &str| -> Option<(i32, i32)> {
+        let v: serde_json::Value = serde_json::from_str(s).ok()?;
+        Some((
+            v.get("x").and_then(|n| n.as_i64())? as i32,
+            v.get("y").and_then(|n| n.as_i64())? as i32,
+        ))
+    };
+    #[cfg(unix)]
+    if let Some(resp) = crate::hypr_ipc("j/cursorpos") {
+        if let Some(pos) = parse_json(&resp) {
+            return Some(pos);
+        }
+    }
     let out = std::process::Command::new("hyprctl")
         .args(["cursorpos", "-j"])
         .output()
         .ok()?;
     if out.status.success() {
-        if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&out.stdout) {
-            if let (Some(x), Some(y)) = (
-                v.get("x").and_then(|n| n.as_i64()),
-                v.get("y").and_then(|n| n.as_i64()),
-            ) {
-                return Some((x as i32, y as i32));
-            }
+        if let Some(pos) = parse_json(&String::from_utf8_lossy(&out.stdout)) {
+            return Some(pos);
         }
     }
     // Plain "x, y" fallback

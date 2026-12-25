@@ -521,7 +521,8 @@ pub fn launch_with_desktop_id(desktop_id: &str, path: &Path) -> bool {
         if let Some(info) = gio::DesktopAppInfo::new(&cand) {
             let file = gio::File::for_path(path);
             let files = [file];
-            if info.launch(&files, None::<&gio::AppLaunchContext>).is_ok() {
+            let ctx = crate::child_launch_context();
+            if info.launch(&files, ctx.as_ref()).is_ok() {
                 return true;
             }
         }
@@ -531,7 +532,8 @@ pub fn launch_with_desktop_id(desktop_id: &str, path: &Path) -> bool {
             if let Some(info) = gio::DesktopAppInfo::from_filename(p) {
                 let file = gio::File::for_path(path);
                 let files = [file];
-                if info.launch(&files, None::<&gio::AppLaunchContext>).is_ok() {
+                let ctx = crate::child_launch_context();
+                if info.launch(&files, ctx.as_ref()).is_ok() {
                     return true;
                 }
             }
@@ -818,6 +820,7 @@ fn terminal_basename(term_path: &Path, fallback: &str) -> String {
 /// N9/apps-z: spawn-and-forget children become zombies until hark exits.
 /// Reap in a detached thread instead — the wait pid only blocks the reaper.
 pub fn spawn_and_reap(mut cmd: Command) -> std::io::Result<()> {
+    crate::restore_child_vk_env(&mut cmd);
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());

@@ -167,10 +167,11 @@ impl PathDragBinding {
     }
 
     pub fn set_path(&self, path: Option<PathBuf>) {
-        match path {
-            Some(p) if p.exists() => *self.path.borrow_mut() = Some(p),
-            _ => *self.path.borrow_mut() = None,
-        }
+        // Avoid synchronous `path.exists()` stat() calls on the GTK main
+        // thread for every bound row (up to 25 stats/keystroke on NTFS/FUSE).
+        // Paths come from the index/live probe; drag prepare/targets handle
+        // a file that vanished after indexing.
+        *self.path.borrow_mut() = path;
     }
 }
 

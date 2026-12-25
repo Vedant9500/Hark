@@ -140,7 +140,8 @@ pub fn show_open_with_picker(
             let app = apps_rc.borrow().get(idx).cloned();
             if let Some(app) = app {
                 let file = gio::File::for_path(&path);
-                match app.launch(&[file], None::<&gio::AppLaunchContext>) {
+                let ctx = crate::child_launch_context();
+                match app.launch(&[file], ctx.as_ref()) {
                     Ok(()) => {
                         if let Some(p) = popover_c.upgrade() {
                             p.popdown();

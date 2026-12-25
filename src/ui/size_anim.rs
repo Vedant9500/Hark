@@ -62,7 +62,8 @@ impl SizeTweener {
     }
 
     fn apply(win: &ApplicationWindow, shell: &GtkBox, w: i32, h: i32) {
-        win.set_size_request(w, h);
+        let pad = super::SHELL_INSET * 2;
+        win.set_size_request(w + pad, h + pad);
         shell.set_size_request(w, h);
     }
 

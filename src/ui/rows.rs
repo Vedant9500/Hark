@@ -977,6 +977,18 @@ fn remove_badge_kind_class(badge: &Label, kind: ResultKind) {
 /// Manual / AppImage installs often ship `Icon=/path/to/app.png` in their
 /// `.desktop` file. Theme lookup alone would miss those and show the generic
 /// executable icon.
+/// Snap requested icon sizes to standard desktop sizes (18/22/24/32) so
+/// themes like Papirus/Adwaita/Breeze render crisp native icons at 1× instead
+/// of rescaling (e.g. 26→24).
+fn snap_icon_size(px: i32) -> i32 {
+    match px.clamp(18, 36) {
+        0..=20 => 18,
+        21..=23 => 22,
+        24..=27 => 24,
+        _ => 32,
+    }
+}
+
 pub(crate) fn apply_result_icon(
     image: &Image,
     requested: Option<&str>,
@@ -984,7 +996,7 @@ pub(crate) fn apply_result_icon(
     symbolic_icons: bool,
     icon_size: i32,
 ) {
-    let size = icon_size.clamp(18, 36);
+    let size = snap_icon_size(icon_size);
     image.set_pixel_size(size);
 
     let requested = requested

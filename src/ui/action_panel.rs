@@ -7,6 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 type ActivateCb = Rc<RefCell<Option<Rc<dyn Fn(ActionSpec)>>>>;
+type DismissedCb = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
 
 pub(crate) struct ActionPanel {
     popover: Popover,
@@ -16,9 +17,11 @@ pub(crate) struct ActionPanel {
     items: Rc<RefCell<Vec<ActionSpec>>>,
     selected: Rc<Cell<usize>>,
     open: Rc<Cell<bool>>,
-    /// Prevents double-fire if a handler is invoked twice.
+    /// Prevents double-fire if a handler is invoked twice and distinguishes
+    /// action activation from Esc / autohide dismissal in `connect_closed`.
     firing: Rc<Cell<bool>>,
     on_activate: ActivateCb,
+    on_dismissed: DismissedCb,
     /// Button widgets for selection highlight / keyboard nav.
     buttons: Rc<RefCell<Vec<Button>>>,
 }
@@ -58,14 +61,21 @@ impl ActionPanel {
         let open = Rc::new(Cell::new(false));
         let firing = Rc::new(Cell::new(false));
         let on_activate: ActivateCb = Rc::new(RefCell::new(None));
+        let on_dismissed: DismissedCb = Rc::new(RefCell::new(None));
         let buttons = Rc::new(RefCell::new(Vec::new()));
 
         {
             let open = open.clone();
             let firing = firing.clone();
+            let on_dismissed = on_dismissed.clone();
             popover.connect_closed(move |_| {
+                let was_firing = firing.replace(false);
                 open.set(false);
-                firing.set(false);
+                if !was_firing {
+                    if let Some(cb) = on_dismissed.borrow().clone() {
+                        cb();
+                    }
+                }
             });
         }
 
@@ -77,12 +87,19 @@ impl ActionPanel {
             open,
             firing,
             on_activate,
+            on_dismissed,
             buttons,
         })
     }
 
     pub fn set_on_activate(&self, cb: Rc<dyn Fn(ActionSpec)>) {
         *self.on_activate.borrow_mut() = Some(cb);
+    }
+
+    /// Invoked when the popover closes via Esc or autohide (not when an
+    /// action was activated, since those handlers own focus/guard cleanup).
+    pub fn set_on_dismissed(&self, cb: Rc<dyn Fn()>) {
+        *self.on_dismissed.borrow_mut() = Some(cb);
     }
 
     pub fn is_open(&self) -> bool {
@@ -151,10 +168,20 @@ impl ActionPanel {
                     if part.is_empty() {
                         continue;
                     }
-                    let cap = Label::new(Some(part));
-                    cap.add_css_class("hark-action-panel-keycap");
-                    cap.set_can_target(false);
-                    caps.append(&cap);
+                    if part == "↵" {
+                        let cap = super::footer::enter_keycap();
+                        cap.set_can_target(false);
+                        caps.append(&cap);
+                    } else {
+                        let cap = Label::new(Some(part));
+                        cap.add_css_class("hark-action-panel-keycap");
+                        cap.set_halign(Align::Center);
+                        cap.set_valign(Align::Center);
+                        cap.set_xalign(0.5);
+                        cap.set_yalign(0.5);
+                        cap.set_can_target(false);
+                        caps.append(&cap);
+                    }
                 }
                 line.append(&caps);
             }
@@ -215,6 +242,7 @@ impl ActionPanel {
         let idx = self.selected.get();
         let spec = self.items.borrow().get(idx).cloned();
         if spec.is_some() {
+            self.firing.set(true);
             self.close();
         }
         spec

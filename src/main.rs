@@ -90,14 +90,14 @@ fn main() {
         return;
     }
 
-    // Default to GTK's Cairo renderer before any GTK call or thread spawn.
-    // On hybrid-GPU systems, GTK 4's default Vulkan renderer loads Radeon +
-    // NVIDIA + LLVM drivers and retains ~123 MB of heap (361 MB RSS vs 118 MB
-    // RSS on Cairo, and 91 ms vs 13 ms cold init). Respect an explicit
-    // `GSK_RENDERER` env override so users can opt back into `vulkan`/`gl`.
-    if std::env::var_os("GSK_RENDERER").is_none() {
-        std::env::set_var("GSK_RENDERER", "cairo");
-    }
+    // Let GTK 4 use its default GPU-accelerated renderer (Vulkan on GTK 4.24)
+    // so animations, transforms, shadows, and blur run at full refresh rate
+    // instead of stalling on software Cairo (~48 ms p95 frames vs ~7 ms on
+    // Vulkan at 144 Hz). On hybrid-GPU systems, pin Vulkan to the integrated
+    // GPU ICD so Hark never loads proprietary dGPU drivers or llvmpipe
+    // (~135 MB RSS / ~66 MB PSS vs ~260 MB RSS with all ICDs) and keeps the
+    // dGPU asleep. Child apps launched by Hark clear this pin.
+    hark::prefer_igpu_vulkan();
 
     let app = Application::builder().application_id(APP_ID).build();
     let app_weak = app.downgrade();

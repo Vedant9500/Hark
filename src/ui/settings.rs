@@ -242,11 +242,16 @@ impl SettingsPanel {
         nav_footer.set_margin_top(6);
         nav_footer.set_margin_bottom(10);
 
-        let esc = Label::new(Some("esc"));
+        let esc = Label::new(Some("Esc"));
         esc.add_css_class("hark-keycap");
+        esc.set_valign(gtk::Align::Center);
+        esc.set_xalign(0.5);
+        esc.set_yalign(0.5);
         let close_hint = Label::new(Some("Close"));
         close_hint.add_css_class("hark-settings-nav-footer-label");
         close_hint.set_halign(gtk::Align::Start);
+        close_hint.set_valign(gtk::Align::Center);
+        close_hint.set_yalign(0.5);
         close_hint.set_hexpand(true);
 
         let done = Button::with_label("Done");
@@ -254,6 +259,7 @@ impl SettingsPanel {
         done.add_css_class("hark-settings-primary");
         done.add_css_class("hark-settings-done");
         done.set_halign(gtk::Align::End);
+        done.set_valign(gtk::Align::Center);
 
         nav_footer.append(&esc);
         nav_footer.append(&close_hint);
@@ -913,6 +919,9 @@ fn refill_typo_list(list: &GtkBox, engine: &Arc<Engine>) {
         empty.add_css_class("hark-hint");
         empty.add_css_class("hark-settings-list-row");
         empty.set_halign(gtk::Align::Start);
+        empty.set_valign(gtk::Align::Center);
+        empty.set_xalign(0.0);
+        empty.set_yalign(0.5);
         empty.set_wrap(true);
         list.append(&empty);
         return;
@@ -932,6 +941,7 @@ fn typo_alias_row(alias: &crate::typos::TypoAlias, engine: &Arc<Engine>) -> GtkB
     let text_col = GtkBox::new(Orientation::Vertical, 2);
     text_col.set_hexpand(true);
     text_col.set_halign(gtk::Align::Start);
+    text_col.set_valign(gtk::Align::Center);
 
     let target_name = engine.result_display_name(&alias.id);
     let title = Label::new(Some(&format!("{}  →  {}", alias.alias, target_name)));
@@ -960,6 +970,7 @@ fn typo_alias_row(alias: &crate::typos::TypoAlias, engine: &Arc<Engine>) -> GtkB
     let rm = Button::with_label("×");
     rm.add_css_class("hark-settings-btn");
     rm.add_css_class("hark-settings-icon-btn");
+    rm.set_valign(gtk::Align::Center);
     rm.set_tooltip_text(Some("Forget this alias"));
     {
         let engine = engine.clone();
@@ -1763,6 +1774,9 @@ fn refill_extra_list(list: &GtkBox, engine: &Arc<Engine>) {
         empty.add_css_class("hark-hint");
         empty.add_css_class("hark-settings-list-row");
         empty.set_halign(gtk::Align::Start);
+        empty.set_valign(gtk::Align::Center);
+        empty.set_xalign(0.0);
+        empty.set_yalign(0.5);
         list.append(&empty);
         return;
     }
@@ -1784,6 +1798,9 @@ fn refill_deep_list(list: &GtkBox, engine: &Arc<Engine>) {
         empty.add_css_class("hark-hint");
         empty.add_css_class("hark-settings-list-row");
         empty.set_halign(gtk::Align::Start);
+        empty.set_valign(gtk::Align::Center);
+        empty.set_xalign(0.0);
+        empty.set_yalign(0.5);
         list.append(&empty);
         return;
     }
@@ -1812,6 +1829,9 @@ fn refill_exclude_list(list: &GtkBox, engine: &Arc<Engine>) {
         empty.add_css_class("hark-hint");
         empty.add_css_class("hark-settings-list-row");
         empty.set_halign(gtk::Align::Start);
+        empty.set_valign(gtk::Align::Center);
+        empty.set_xalign(0.0);
+        empty.set_yalign(0.5);
         list.append(&empty);
         return;
     }
@@ -1828,12 +1848,16 @@ fn removable_row(text: &str, engine: &Arc<Engine>, kind: ListKind) -> GtkBox {
     row.add_css_class("hark-settings-list-row");
     let lab = Label::new(Some(text));
     lab.set_halign(gtk::Align::Start);
+    lab.set_valign(gtk::Align::Center);
+    lab.set_xalign(0.0);
+    lab.set_yalign(0.5);
     lab.set_hexpand(true);
     lab.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
     lab.add_css_class("hark-settings-list-label");
     let rm = Button::with_label("×");
     rm.add_css_class("hark-settings-btn");
     rm.add_css_class("hark-settings-icon-btn");
+    rm.set_valign(gtk::Align::Center);
     {
         let engine = engine.clone();
         let text = text.to_string();
@@ -1895,6 +1919,9 @@ fn removable_row(text: &str, engine: &Arc<Engine>, kind: ListKind) -> GtkBox {
                         empty.add_css_class("hark-hint");
                         empty.add_css_class("hark-settings-list-row");
                         empty.set_halign(gtk::Align::Start);
+                        empty.set_valign(gtk::Align::Center);
+                        empty.set_xalign(0.0);
+                        empty.set_yalign(0.5);
                         box_.append(&empty);
                     }
                 }

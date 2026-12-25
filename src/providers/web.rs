@@ -293,7 +293,9 @@ pub fn open_url(url: &str) -> Result<(), String> {
         return Ok(());
     }
     // Fallback: detached xdg-open, reaped on a thread (no daemon zombies).
-    match std::process::Command::new("xdg-open")
+    let mut cmd = std::process::Command::new("xdg-open");
+    crate::restore_child_vk_env(&mut cmd);
+    match cmd
         .arg(&url)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -311,7 +313,8 @@ pub fn open_url(url: &str) -> Result<(), String> {
 }
 
 fn gio_open_uri(url: &str) -> bool {
-    gio::AppInfo::launch_default_for_uri(url, None::<&gio::AppLaunchContext>).is_ok()
+    let ctx = crate::child_launch_context();
+    gio::AppInfo::launch_default_for_uri(url, ctx.as_ref()).is_ok()
 }
 
 #[cfg(test)]

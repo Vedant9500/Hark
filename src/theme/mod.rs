@@ -101,6 +101,8 @@ pub struct ThemeManager {
     system: Cell<system::SystemStyle>,
     /// Last time the blur option was polled (`hyprctl getoption`).
     last_system_check: Cell<Option<Instant>>,
+    /// Prevents stacking async `hyprctl getoption` probes on rapid shows.
+    system_check_in_flight: Cell<bool>,
     /// Fingerprint of the active rice's palette files. The show path
     /// compares this so a missed/dead monitor cannot leave stale colours.
     theme_fp: RefCell<Option<ThemeFingerprint>>,
@@ -123,6 +125,10 @@ impl ThemeManager {
         // global install when no display is available. Previous code used
         // `expect("display")`, crashing the process outside a GTK session.
         if let Some(display) = gtk::gdk::Display::default() {
+            // Hint font metrics on the display so 1× (1080p) text snaps to the
+            // pixel grid instead of rendering soft fractional baselines.
+            let settings = gtk::Settings::for_display(&display);
+            settings.set_gtk_hint_font_metrics(true);
             gtk::style_context_add_provider_for_display(
                 &display,
                 &provider,
@@ -136,6 +142,7 @@ impl ThemeManager {
             cached_theme: RefCell::new(Theme::fallback()),
             system: Cell::new(system::SystemStyle::default()),
             last_system_check: Cell::new(None),
+            system_check_in_flight: Cell::new(false),
             theme_fp: RefCell::new(None),
             reload_debounce: RefCell::new(None),
             scheme_debounce: RefCell::new(None),
@@ -143,6 +150,7 @@ impl ThemeManager {
             _monitors: RefCell::new(Vec::new()),
         });
         mgr.apply();
+        mgr.poll_system_async();
         mgr.watch();
         // Icon theme installs/changes must drop the memoized row-icon
         // resolutions (audit P3) — otherwise new themes never take effect.
@@ -158,9 +166,7 @@ impl ThemeManager {
         // A palette file caught mid-write must not flash the built-in default
         // over a good theme; the next monitor event applies the finished file.
         let theme = Theme::try_load().unwrap_or_else(|| self.cached_theme.borrow().clone());
-        let style = system::load();
-        self.system.set(style);
-        self.last_system_check.set(Some(Instant::now()));
+        let style = self.system.get();
         let ui = self.config.snapshot().ui.clone();
         let opacity = system::effective_opacity(ui.opacity, style);
         self.provider
@@ -176,7 +182,7 @@ impl ThemeManager {
 
     /// Show-path safety net: re-read the palette when its fingerprint moved
     /// (covers a monitor that failed because the rice directory did not exist
-    /// yet), and periodically poll the compositor/desktop appearance.
+    /// yet), and periodically poll the compositor/desktop appearance off-thread.
     pub fn refresh_if_needed(self: &Rc<Self>) {
         let fingerprint = theme_fingerprint();
         let moved = {
@@ -185,6 +191,7 @@ impl ThemeManager {
         };
         if moved {
             self.apply();
+            self.poll_system_async();
             // `watch` only adds directories it is not monitoring yet, so a
             // rice that appeared after startup gets its watcher here.
             self.watch();
@@ -196,21 +203,38 @@ impl ThemeManager {
             .get()
             .map_or(true, |at| at.elapsed() >= system::SYSTEM_TTL);
         if due {
-            self.last_system_check.set(Some(Instant::now()));
-            let style = system::load();
-            if style != self.system.get() {
-                self.system.set(style);
-                self.apply_ui_only();
-                return;
-            }
+            self.poll_system_async();
         }
 
         // A compositor reload drops runtime layer rules; re-assert on a slow
-        // cadence without paying a fork on every hotkey press.
+        // cadence (off-thread) without paying a fork on every hotkey press.
         let opacity = self
             .config
             .with(|c| system::effective_opacity(c.ui.opacity, self.system.get()));
         system::sync_blur(opacity);
+    }
+
+    /// Probe desktop transparency + Hyprland blur flag off the GTK main thread.
+    fn poll_system_async(self: &Rc<Self>) {
+        if self.system_check_in_flight.replace(true) {
+            return;
+        }
+        self.last_system_check.set(Some(Instant::now()));
+        let (tx, rx) = async_channel::bounded::<system::SystemStyle>(1);
+        std::thread::spawn(move || {
+            let _ = tx.send_blocking(system::load());
+        });
+        let this = self.clone();
+        glib::spawn_future_local(async move {
+            let style = rx.recv().await.ok();
+            this.system_check_in_flight.set(false);
+            if let Some(style) = style {
+                if style != this.system.get() {
+                    this.system.set(style);
+                    this.apply_ui_only();
+                }
+            }
+        });
     }
 
     /// True when the cached theme is light (used to pick a matching

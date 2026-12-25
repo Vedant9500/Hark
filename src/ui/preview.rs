@@ -57,10 +57,10 @@ const THUMB_MIN_WIDTH: i32 = 248;
 fn thumb_meets_frame(w: i32, h: i32) -> bool {
     w >= THUMB_MIN_WIDTH && h > 0
 }
-/// How many decoded textures to keep in RAM.
-const TEXTURE_CACHE_CAP: usize = 24;
+/// How many decoded textures to keep in RAM (trimmed lower while hidden).
+const TEXTURE_CACHE_CAP: usize = 12;
 /// Skip decode work while the user is still arrowing through results.
-const LOAD_DEBOUNCE: Duration = Duration::from_millis(45);
+const LOAD_DEBOUNCE: Duration = Duration::from_millis(20);
 /// Hard deadline for ffmpeg/pdftoppm so a hung encoder can't wedge the single
 /// preview worker (busy flag would otherwise never clear).
 const CONVERTER_TIMEOUT: Duration = Duration::from_secs(10);
@@ -201,7 +201,9 @@ pub struct PreviewPanel {
     image_title: Label,
     image_meta: Label,
     image_dims: Label,
-    code_view: View,
+    code_scroll: ScrolledWindow,
+    code_view: Rc<RefCell<Option<View>>>,
+    is_light: bool,
     code_title: Label,
     code_meta: Label,
     code_dims: Label,
@@ -265,7 +267,7 @@ impl PreviewPanel {
 
         let icon = Image::from_icon_name("text-x-generic");
         icon.add_css_class("hark-preview-icon");
-        icon.set_pixel_size(72);
+        icon.set_pixel_size(64);
         icon.set_halign(Align::Center);
 
         let icon_type = Label::new(None);
@@ -398,31 +400,9 @@ impl PreviewPanel {
         image_view.append(&meta_block);
         stack.add_named(&image_view, Some("image"));
 
-        // Syntax-highlighted code & plain-text preview (Tinycast-style:
-        // transparent background sitting directly on the shell, no pitch-black
-        // box, clean generous margins).
-        let code_view = View::new();
-        code_view.add_css_class("hark-preview-code");
-        code_view.set_show_line_numbers(false);
-        code_view.set_editable(false);
-        code_view.set_cursor_visible(false);
-        code_view.set_monospace(true);
-        code_view.set_wrap_mode(gtk::WrapMode::Word);
-        code_view.set_left_margin(2);
-        code_view.set_right_margin(6);
-        code_view.set_top_margin(4);
-        code_view.set_bottom_margin(6);
-        code_view.set_hexpand(true);
-        code_view.set_vexpand(true);
-        if let Ok(buf) = code_view.buffer().downcast::<sourceview5::Buffer>() {
-            buf.set_highlight_syntax(true);
-            let mgr = StyleSchemeManager::default();
-            let id = if is_light { "Adwaita" } else { "Adwaita-dark" };
-            if let Some(scheme) = mgr.scheme(id) {
-                buf.set_style_scheme(Some(&scheme));
-            }
-        }
-
+        // Syntax-highlighted code & plain-text preview (lazy-built on first
+        // code preview so startup skips `GtkSourceView` + `StyleSchemeManager`
+        // init and XML scheme parsing when users never preview code).
         let code_scroll = ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .vscrollbar_policy(gtk::PolicyType::Automatic)
@@ -434,7 +414,6 @@ impl PreviewPanel {
             .vexpand(true)
             .build();
         code_scroll.add_css_class("hark-preview-code-scroll");
-        code_scroll.set_child(Some(&code_view));
 
         let code_title = Label::new(None);
         code_title.add_css_class("hark-preview-title");
@@ -516,7 +495,9 @@ impl PreviewPanel {
             image_title,
             image_meta,
             image_dims,
-            code_view,
+            code_scroll,
+            code_view: Rc::new(RefCell::new(None)),
+            is_light,
             code_title,
             code_meta,
             code_dims,
@@ -589,12 +570,35 @@ impl PreviewPanel {
         self.picture.set_paintable(Option::<&gdk::Paintable>::None);
         // Drop the sourceview text so up to 2 MiB of previously previewed
         // source doesn't stay resident after hide (audit P3).
-        self.code_view.buffer().set_text("");
+        if let Some(view) = self.code_view.borrow().as_ref() {
+            view.buffer().set_text("");
+        }
         // Release the memoized drag texture with the preview so it doesn't
         // pin GPU memory for the process lifetime (audit P3).
         clear_drag_thumbnail_memo();
         self.stack.set_visible_child_name("icon");
         self.set_panel_visible(false);
+    }
+
+    /// Trim LRU texture caches when the launcher hides so idle daemon heap
+    /// stays small while keeping a few hot previews instant on reopen.
+    pub fn trim_caches(&self, keep: usize) {
+        {
+            let mut map = self.cache.borrow_mut();
+            let mut order = self.cache_order.borrow_mut();
+            while order.len() > keep {
+                let old = order.remove(0);
+                map.remove(&old);
+            }
+        }
+        {
+            let mut map = self.url_cache.borrow_mut();
+            let mut order = self.url_order.borrow_mut();
+            while order.len() > keep {
+                let old = order.remove(0);
+                map.remove(&old);
+            }
+        }
     }
 
     /// Define preview: the article text lives inline in the list row, so the
@@ -731,6 +735,14 @@ impl PreviewPanel {
                 return;
             }
         };
+
+        // Fast-reject non-previewable extensions before spawning a metadata
+        // thread (arrowing past archives/docs/binaries used to spawn a thread
+        // per row just to hit `!media.is_previewable()` and clear).
+        if !media_kind(&path).is_previewable() {
+            self.clear();
+            return;
+        }
 
         // #25: stat off the main thread — sync fs::metadata stalls the UI on
         // NFS/FUSE. Bump gen so a stale probe from an older selection is
@@ -939,11 +951,12 @@ impl PreviewPanel {
             return;
         }
 
-        // Full image decode is memory-heavy; video/PDF only extract a small frame.
+        // Full decode caps at MAX_IMAGE_BYTES, but oversized images (even
+        // gigapixel JPEGs) can still preview safely via FreeDesktop cache or
+        // an embedded EXIF thumbnail without decoding the full pixel grid.
         let kind = media_kind(&path);
         let size_cap = match kind {
-            MediaKind::Image => MAX_IMAGE_BYTES,
-            MediaKind::Video | MediaKind::Document => 2 * 1024 * 1024 * 1024, // 2 GiB
+            MediaKind::Image | MediaKind::Video | MediaKind::Document => 2 * 1024 * 1024 * 1024,
             _ => MAX_IMAGE_BYTES,
         };
         if fp.len > size_cap {
@@ -1037,7 +1050,9 @@ impl PreviewPanel {
         let debounce = self.debounce.clone();
         let path_check = path;
 
-        let view = self.code_view.clone();
+        let code_scroll = self.code_scroll.clone();
+        let code_view_slot = self.code_view.clone();
+        let is_light = self.is_light;
         let dims = self.code_dims.clone();
         let stack = self.stack.clone();
 
@@ -1072,7 +1087,8 @@ impl PreviewPanel {
             let gen_cell2 = gen_cell.clone();
             let last_path2 = last_path.clone();
             let path_check2 = path_check.clone();
-            let view = view.clone();
+            let code_scroll = code_scroll.clone();
+            let code_view_slot = code_view_slot.clone();
             let dims = dims.clone();
             let stack = stack.clone();
             glib::spawn_future_local(async move {
@@ -1085,6 +1101,7 @@ impl PreviewPanel {
                     stack.set_visible_child_name("code");
                     return;
                 };
+                let view = ensure_code_view(&code_scroll, &code_view_slot, is_light);
                 let prose = is_prose_file(&path_check2);
                 view.set_show_line_numbers(false);
                 view.set_wrap_mode(if prose {
@@ -1323,31 +1340,55 @@ impl PreviewPanel {
         worker_busy.set(true);
         let (tx, rx) = async_channel::bounded::<Option<DecodedPixels>>(1);
         let path_worker = req.path.clone();
+        let req_len = req.fp.len;
         std::thread::spawn(move || {
             // Thumb path resolve + decode/extract stay off the GTK main loop.
-            let decoded = decode_preview_media(&path_worker);
-            // Best-effort: write FreeDesktop thumb so next open / other apps hit cache.
-            // Skip PDFs: their preview is top-cropped + bottom-faded and must not
-            // replace the full-page thumbnail in the shared cache.
+            let oversized_image =
+                media_kind(&path_worker) == MediaKind::Image && req_len > MAX_IMAGE_BYTES;
+            let decoded = if oversized_image {
+                decode_oversized_image_preview(&path_worker)
+            } else {
+                decode_preview_media(&path_worker)
+            };
             let is_pdf = path_worker
                 .extension()
                 .and_then(|e| e.to_str())
                 .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
-            if !is_pdf {
-                if let Some(ref px) = decoded {
-                    if freedesktop_thumbnail(&path_worker).is_none() {
-                        let _ = store_freedesktop_thumbnail(
-                            &path_worker,
-                            px.width,
-                            px.height,
-                            px.rowstride,
-                            px.has_alpha,
-                            &px.pixels,
-                        );
-                    }
+
+            // Clone pixels only when we plan to persist a FreeDesktop thumb,
+            // and deliver the decoded frame to the UI FIRST so PNG encoding
+            // and disk writes never stall preview display or hold `worker_busy`.
+            // Skip oversized images so a tiny embedded EXIF thumb never
+            // overwrites a larger desktop-generated thumbnail.
+            let thumb_job = if !is_pdf && !oversized_image {
+                decoded.as_ref().map(|px| {
+                    (
+                        path_worker,
+                        px.width,
+                        px.height,
+                        px.rowstride,
+                        px.has_alpha,
+                        px.pixels.clone(),
+                    )
+                })
+            } else {
+                None
+            };
+            let _ = tx.send_blocking(decoded);
+
+            // Best-effort thumbnail write (single-flight: skip if another
+            // write is already running while the user arrows rapidly).
+            if let Some((path, w, h, stride, alpha, pixels)) = thumb_job {
+                use std::sync::atomic::{AtomicBool, Ordering};
+                static THUMB_BUSY: AtomicBool = AtomicBool::new(false);
+                if THUMB_BUSY
+                    .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+                    .is_ok()
+                {
+                    let _ = store_freedesktop_thumbnail(&path, w, h, stride, alpha, &pixels);
+                    THUMB_BUSY.store(false, Ordering::Release);
                 }
             }
-            let _ = tx.send_blocking(decoded);
         });
 
         let picture2 = picture.clone();
@@ -1402,7 +1443,14 @@ impl PreviewPanel {
                         }
                     }
                     None => {
-                        dims2.set_text("Could not load preview");
+                        let msg = if req_fp.len > MAX_IMAGE_BYTES
+                            && media_kind(&req_path) == MediaKind::Image
+                        {
+                            "File too large to preview"
+                        } else {
+                            "Could not load preview"
+                        };
+                        dims2.set_text(msg);
                         picture2.set_paintable(Option::<&gdk::Paintable>::None);
                     }
                 }
@@ -1565,11 +1613,151 @@ fn format_duration(d: Duration) -> String {
     }
 }
 
+/// Lazy-construct the `GtkSourceView` widget and attach it to `scroll` the
+/// first time a code or text file is actually previewed.
+fn ensure_code_view(
+    scroll: &ScrolledWindow,
+    slot: &Rc<RefCell<Option<View>>>,
+    is_light: bool,
+) -> View {
+    if let Some(view) = slot.borrow().clone() {
+        return view;
+    }
+    let view = View::new();
+    view.add_css_class("hark-preview-code");
+    view.set_show_line_numbers(false);
+    view.set_editable(false);
+    view.set_cursor_visible(false);
+    view.set_monospace(true);
+    view.set_wrap_mode(gtk::WrapMode::Word);
+    view.set_left_margin(2);
+    view.set_right_margin(6);
+    view.set_top_margin(4);
+    view.set_bottom_margin(6);
+    view.set_hexpand(true);
+    view.set_vexpand(true);
+    if let Ok(buf) = view.buffer().downcast::<sourceview5::Buffer>() {
+        buf.set_highlight_syntax(true);
+        let mgr = StyleSchemeManager::default();
+        let id = if is_light { "Adwaita" } else { "Adwaita-dark" };
+        if let Some(scheme) = mgr.scheme(id) {
+            buf.set_style_scheme(Some(&scheme));
+        }
+    }
+    scroll.set_child(Some(&view));
+    *slot.borrow_mut() = Some(view.clone());
+    view
+}
+
 /// Best-effort language detection for the code preview (extension-based).
 fn guess_language(path: &Path) -> Option<sourceview5::Language> {
     let filename = path.file_name().and_then(|s| s.to_str())?;
     let mgr = LanguageManager::default();
     mgr.guess_language(Some(filename), None)
+}
+
+/// Safe preview path for huge/gigapixel images (> `MAX_IMAGE_BYTES`).
+/// Never decodes the full pixel grid: tries an existing FreeDesktop thumbnail
+/// (accepting `normal` 128 px too), then an embedded EXIF JPEG thumbnail read
+/// strictly from the first 128 KiB, while reporting real header dimensions.
+fn decode_oversized_image_preview(path: &Path) -> Option<DecodedPixels> {
+    let dims_label = read_image_dims(path)
+        .map(|(w, h)| format!("{w} × {h}"))
+        .unwrap_or_else(|| "Preview".into());
+
+    if let Some(thumb) = freedesktop_thumbnail(path) {
+        if let Ok(pb) = Pixbuf::from_file(&thumb) {
+            if let Some(mut px) = pixbuf_to_pixels(&pb) {
+                px.dims_label = dims_label;
+                return Some(px);
+            }
+        }
+    }
+
+    if let Some(thumb_bytes) = extract_exif_jpeg_thumbnail(path) {
+        if let Some(mut px) = decode_picture_bytes(&thumb_bytes, None) {
+            px.dims_label = dims_label;
+            return Some(px);
+        }
+    }
+
+    None
+}
+
+/// Extract an embedded EXIF JPEG thumbnail from the first 128 KiB of a JPEG
+/// file (zero full-file I/O, safe for multi-gigapixel renders).
+fn extract_exif_jpeg_thumbnail(path: &Path) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let f = std::fs::File::open(path).ok()?;
+    let mut buf = Vec::with_capacity(128 * 1024);
+    f.take(128 * 1024).read_to_end(&mut buf).ok()?;
+    parse_exif_jpeg_thumbnail(&buf)
+}
+
+fn parse_exif_jpeg_thumbnail(buf: &[u8]) -> Option<Vec<u8>> {
+    if buf.len() < 8 || buf[0] != 0xFF || buf[1] != 0xD8 {
+        return None;
+    }
+    // Scan only inside APP1 (Exif) markers, never into entropy-coded scan data.
+    let mut i = 2usize;
+    while i + 3 < buf.len() {
+        if buf[i] != 0xFF {
+            i += 1;
+            continue;
+        }
+        while i < buf.len() && buf[i] == 0xFF {
+            i += 1;
+        }
+        if i >= buf.len() {
+            break;
+        }
+        let marker = buf[i];
+        i += 1;
+        // Stop at Start of Scan (SOS) or EOI — never scan full image bytes.
+        if marker == 0xDA || marker == 0xD9 {
+            break;
+        }
+        if marker == 0xD8 || marker == 0x00 || (0xD0..=0xD7).contains(&marker) {
+            continue;
+        }
+        if i + 1 >= buf.len() {
+            break;
+        }
+        let len = u16::from_be_bytes([buf[i], buf[i + 1]]) as usize;
+        if len < 2 || i + len > buf.len() {
+            break;
+        }
+        if marker == 0xE1 || marker == 0xED {
+            let seg = &buf[i + 2..i + len];
+            // Accept both APP1 Exif (`Exif\0\0`) and APP13 Photoshop IRB
+            // (`Photoshop 3.0\0`, used by Photoshop/Lightroom/space renders).
+            let payload_start = if marker == 0xE1 && seg.starts_with(b"Exif\0\0") {
+                Some(6)
+            } else if marker == 0xED && seg.starts_with(b"Photoshop 3.0\0") {
+                Some(14)
+            } else {
+                None
+            };
+            if let Some(off) = payload_start {
+                if let Some(rel_start) = seg[off..]
+                    .windows(3)
+                    .position(|w| w == [0xFF, 0xD8, 0xFF])
+                {
+                    let start = off + rel_start;
+                    if let Some(rel_end) = seg[start + 3..].windows(2).position(|w| w == [0xFF, 0xD9])
+                    {
+                        let end = start + 3 + rel_end + 2;
+                        let candidate = &seg[start..end];
+                        if parse_jpeg_dims(candidate).is_some() {
+                            return Some(candidate.to_vec());
+                        }
+                    }
+                }
+            }
+        }
+        i += len;
+    }
+    None
 }
 
 /// Unified off-main decode for images, video first-frame, and PDF page 1.
@@ -1581,10 +1769,20 @@ fn decode_preview_media(path: &Path) -> Option<DecodedPixels> {
         .map(|e| e.eq_ignore_ascii_case("pdf"))
         .unwrap_or(false);
 
-    // Fresh renders first: a 256px thumbnailer tile passes the frame gate
-    // but paints soft next to a 496 render, so same-kind files looked
-    // inconsistent (one crisp full-bleed, one dull). Render at 496, fall
-    // back to the cached thumb only when the decode fails.
+    // Crisp FreeDesktop `x-large` (512 px) cache hit: ~2-4 ms instead of
+    // re-decoding a 15 MB source image. Smaller 256 px `large` tiles stay
+    // fallback-only so previews remain sharp.
+    if kind == MediaKind::Image {
+        if let Some(thumb) = freedesktop_thumbnail(path) {
+            if read_image_dims(&thumb).is_some_and(|(w, h)| w.max(h) >= 480) {
+                if let Some(px) = decode_thumb_or_scaled(&thumb, path) {
+                    return Some(px);
+                }
+            }
+        }
+    }
+
+    // Fresh renders next (fast single decode — no `glycin` file_info pre-pass).
     if is_pdf {
         if let Some(px) = decode_pdf_page(path) {
             return Some(px);
@@ -1620,9 +1818,10 @@ fn decode_preview_media(path: &Path) -> Option<DecodedPixels> {
 /// source) served directly is the classic crisp-vs-blurry lottery — the
 /// header-only gate below keeps those on the full-decode path.
 fn decode_thumb_or_scaled(thumb: &Path, original: &Path) -> Option<DecodedPixels> {
-    // Header-only: never pays a full thumb decode just to reject it.
-    let thumb_big_enough = Pixbuf::file_info(thumb)
-        .map(|(_, w, h)| thumb_meets_frame(w, h))
+    // Pure-Rust header read: `Pixbuf::file_info` under glycin 2.2 can decode
+    // the whole file (~95-188 ms on large PNGs).
+    let thumb_big_enough = read_image_dims(thumb)
+        .map(|(w, h)| thumb_meets_frame(w, h))
         .unwrap_or(false);
     if thumb_big_enough {
         if let Ok(pb) = Pixbuf::from_file(thumb) {
@@ -1664,12 +1863,121 @@ fn decode_thumb_or_scaled(thumb: &Path, original: &Path) -> Option<DecodedPixels
     decode_image_scaled(original)
 }
 
-/// Header-only native dimensions for labels. `None` when unreadable —
-/// callers fall back to decoded-pixel dims.
+/// Header-only native dimensions for labels. Uses pure-Rust header parsing
+/// for PNG/JPEG/GIF/BMP/WebP (<0.1 ms) because `Pixbuf::file_info` under
+/// glycin 2.2 decodes the whole image (~95-188 ms on large PNGs).
 fn native_dims(path: &Path) -> Option<(i32, i32)> {
-    Pixbuf::file_info(path)
-        .map(|(_, w, h)| (w, h))
-        .filter(|(w, h)| *w > 0 && *h > 0)
+    read_image_dims(path).or_else(|| {
+        Pixbuf::file_info(path)
+            .map(|(_, w, h)| (w, h))
+            .filter(|(w, h)| *w > 0 && *h > 0)
+    })
+}
+
+/// Fast pure-Rust image dimension probe (no subprocess / sandbox decode).
+fn read_image_dims(path: &Path) -> Option<(i32, i32)> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path).ok()?;
+    let mut buf = [0u8; 64];
+    let n = f.read(&mut buf).ok()?;
+    if let Some(dims) = parse_image_dims_header(&buf[..n]) {
+        return Some(dims);
+    }
+    // JPEG SOF marker can sit past the first 64 bytes (EXIF / ICC headers).
+    if n >= 2 && buf[0] == 0xFF && buf[1] == 0xD8 {
+        let mut jpeg = Vec::with_capacity(65536);
+        jpeg.extend_from_slice(&buf[..n]);
+        let mut rest = f.take(65536);
+        let _ = rest.read_to_end(&mut jpeg);
+        return parse_jpeg_dims(&jpeg);
+    }
+    None
+}
+
+fn parse_image_dims_header(b: &[u8]) -> Option<(i32, i32)> {
+    // PNG: 8-byte sig + IHDR length/type + u32 BE width + u32 BE height.
+    if b.len() >= 24 && &b[0..8] == b"\x89PNG\r\n\x1a\n" && &b[12..16] == b"IHDR" {
+        let w = u32::from_be_bytes([b[16], b[17], b[18], b[19]]) as i32;
+        let h = u32::from_be_bytes([b[20], b[21], b[22], b[23]]) as i32;
+        return (w > 0 && h > 0).then_some((w, h));
+    }
+    // GIF: "GIF87a" / "GIF89a" + u16 LE width, height.
+    if b.len() >= 10 && (&b[0..6] == b"GIF87a" || &b[0..6] == b"GIF89a") {
+        let w = u16::from_le_bytes([b[6], b[7]]) as i32;
+        let h = u16::from_le_bytes([b[8], b[9]]) as i32;
+        return (w > 0 && h > 0).then_some((w, h));
+    }
+    // BMP: "BM" + DIB header (BITMAPINFOHEADER+ has i32 LE width/height at 18..26).
+    if b.len() >= 26 && &b[0..2] == b"BM" {
+        let w = i32::from_le_bytes([b[18], b[19], b[20], b[21]]).abs();
+        let h = i32::from_le_bytes([b[22], b[23], b[24], b[25]]).abs();
+        return (w > 0 && h > 0).then_some((w, h));
+    }
+    // WebP: RIFF....WEBP + VP8X / VP8L / VP8 chunk.
+    if b.len() >= 30 && &b[0..4] == b"RIFF" && &b[8..12] == b"WEBP" {
+        match &b[12..16] {
+            b"VP8X" => {
+                let w = (u32::from_le_bytes([b[24], b[25], b[26], 0]) + 1) as i32;
+                let h = (u32::from_le_bytes([b[27], b[28], b[29], 0]) + 1) as i32;
+                return (w > 0 && h > 0).then_some((w, h));
+            }
+            b"VP8L" if b[20] == 0x2F => {
+                let bits = u32::from_le_bytes([b[21], b[22], b[23], b[24]]);
+                let w = ((bits & 0x3FFF) + 1) as i32;
+                let h = (((bits >> 14) & 0x3FFF) + 1) as i32;
+                return (w > 0 && h > 0).then_some((w, h));
+            }
+            b"VP8 " if b[23] == 0x9D && b[24] == 0x01 && b[25] == 0x2A => {
+                let w = (u16::from_le_bytes([b[26], b[27]]) & 0x3FFF) as i32;
+                let h = (u16::from_le_bytes([b[28], b[29]]) & 0x3FFF) as i32;
+                return (w > 0 && h > 0).then_some((w, h));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn parse_jpeg_dims(b: &[u8]) -> Option<(i32, i32)> {
+    if b.len() < 4 || b[0] != 0xFF || b[1] != 0xD8 {
+        return None;
+    }
+    let mut i = 2usize;
+    while i + 3 < b.len() {
+        if b[i] != 0xFF {
+            i += 1;
+            continue;
+        }
+        while i < b.len() && b[i] == 0xFF {
+            i += 1;
+        }
+        if i >= b.len() {
+            break;
+        }
+        let marker = b[i];
+        i += 1;
+        if marker == 0xD8 || marker == 0xD9 || marker == 0x00 || (0xD0..=0xD7).contains(&marker) {
+            continue;
+        }
+        if i + 1 >= b.len() {
+            break;
+        }
+        let len = u16::from_be_bytes([b[i], b[i + 1]]) as usize;
+        if len < 2 || i + len > b.len() {
+            break;
+        }
+        let is_sof = matches!(
+            marker,
+            0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF
+        );
+        if is_sof && len >= 7 {
+            let h = u16::from_be_bytes([b[i + 3], b[i + 4]]) as i32;
+            let w = u16::from_be_bytes([b[i + 5], b[i + 6]]) as i32;
+            return (w > 0 && h > 0).then_some((w, h));
+        }
+        i += len;
+    }
+    None
 }
 
 /// User-private scratch space for converter output (ffmpeg/pdftoppm PNG
@@ -1807,7 +2115,10 @@ fn run_with_timeout(mut cmd: Command, timeout: Duration) -> bool {
     let Ok(mut child) = cmd.spawn() else {
         return false;
     };
-    let poll = Duration::from_millis(50);
+    // Adaptive backoff starting at 2 ms: fast pdftoppm/ffmpeg exits return
+    // almost immediately instead of paying up to +50 ms sleep latency.
+    let mut poll = Duration::from_millis(2);
+    let max_poll = Duration::from_millis(25);
     let mut waited = Duration::ZERO;
     loop {
         match child.try_wait() {
@@ -1826,6 +2137,7 @@ fn run_with_timeout(mut cmd: Command, timeout: Duration) -> bool {
         }
         std::thread::sleep(poll);
         waited += poll;
+        poll = (poll * 2).min(max_poll);
     }
 }
 
@@ -2000,12 +2312,12 @@ fn crop_and_fade_pdf_bottom(px: DecodedPixels, max_height: i32, fade_frac: f32) 
     }
 }
 
-/// Off-main-thread scaled decode. `file_info` is header-only (cheap); full
-/// pixel work is a single `from_file_at_scale` open — both stay off the GTK loop.
+/// Off-main-thread scaled decode. Reads native dims from the file header in
+/// pure Rust (<0.1 ms) instead of `Pixbuf::file_info` (which under glycin 2.2
+/// can decode the entire file: ~95-188 ms on large PNGs), then performs a
+/// single `from_file_at_scale` decode.
 fn decode_image_scaled(path: &Path) -> Option<DecodedPixels> {
-    let (native_w, native_h) = Pixbuf::file_info(path)
-        .map(|(_, w, h)| (w, h))
-        .unwrap_or((0, 0));
+    let (native_w, native_h) = read_image_dims(path).unwrap_or((0, 0));
     let pixbuf = Pixbuf::from_file_at_scale(path, DECODE_MAX_PX, DECODE_MAX_PX, true).ok()?;
     // EXIF Orientation is metadata, not pixels: `from_file_at_scale` decodes
     // phone photos sideways without this (audit P3). `None` = no/invalid tag,
@@ -2040,10 +2352,32 @@ fn pixbuf_to_pixels(pixbuf: &Pixbuf) -> Option<DecodedPixels> {
         return None;
     }
 
-    // Copy pixel buffer before pixbuf drops (pixels() is a raw view).
-    let pixels = unsafe {
+    // Pack RGB→RGBA on the worker thread so `texture_from_pixels` can hand
+    // a native `R8g8b8a8` `MemoryTexture` straight to Vulkan with zero
+    // main-thread format conversion or `Pixbuf::from_bytes` wrapper.
+    let (pixels, rowstride, has_alpha) = unsafe {
         let slice = pixbuf.pixels();
-        slice.to_vec()
+        if has_alpha {
+            (slice.to_vec(), rowstride, true)
+        } else {
+            let w = width as usize;
+            let h = height as usize;
+            let src_stride = rowstride as usize;
+            let dst_stride = w * 4;
+            let mut rgba = vec![255u8; h * dst_stride];
+            for y in 0..h {
+                let sr = y * src_stride;
+                let dr = y * dst_stride;
+                for x in 0..w {
+                    let si = sr + x * 3;
+                    let di = dr + x * 4;
+                    rgba[di] = slice[si];
+                    rgba[di + 1] = slice[si + 1];
+                    rgba[di + 2] = slice[si + 2];
+                }
+            }
+            (rgba, dst_stride as i32, true)
+        }
     };
 
     Some(DecodedPixels {
@@ -2060,22 +2394,16 @@ fn texture_from_pixels(px: DecodedPixels) -> Option<Texture> {
     if px.width <= 0 || px.height <= 0 || px.pixels.is_empty() {
         return None;
     }
-    // Move pixels into GBytes (no extra copy of the buffer).
-    let width = px.width;
-    let height = px.height;
-    let rowstride = px.rowstride;
-    let has_alpha = px.has_alpha;
+    let format = if px.has_alpha {
+        gdk::MemoryFormat::R8g8b8a8
+    } else {
+        gdk::MemoryFormat::R8g8b8
+    };
     let bytes = glib::Bytes::from_owned(px.pixels);
-    let pixbuf = Pixbuf::from_bytes(
-        &bytes,
-        gtk::gdk_pixbuf::Colorspace::Rgb,
-        has_alpha,
-        8,
-        width,
-        height,
-        rowstride,
-    );
-    Some(Texture::for_pixbuf(&pixbuf))
+    Some(
+        gdk::MemoryTexture::new(px.width, px.height, format, &bytes, px.rowstride as usize)
+            .upcast::<Texture>(),
+    )
 }
 
 pub fn media_kind(path: &Path) -> MediaKind {
@@ -2214,9 +2542,24 @@ fn wire_info_table(
             }
         })
     };
+    // Coalesce bursts: `show_image_chrome` writes title, meta, and dims in
+    // sequence, which fires 3 label notifications. Defer one idle turn so the
+    // inspector table tears down and rebuilds at most once per preview update.
+    let queued = Rc::new(Cell::new(false));
     for lbl in [title, dims, meta] {
         let r = rebuild.clone();
-        lbl.connect_label_notify(move |_| r());
+        let queued = queued.clone();
+        lbl.connect_label_notify(move |_| {
+            if queued.replace(true) {
+                return;
+            }
+            let r = r.clone();
+            let queued = queued.clone();
+            glib::idle_add_local_once(move || {
+                queued.set(false);
+                r();
+            });
+        });
     }
 }
 

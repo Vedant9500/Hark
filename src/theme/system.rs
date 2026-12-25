@@ -9,8 +9,9 @@
 //! reproduced in GTK CSS, so it is deliberately not read here.
 
 use serde::Deserialize;
-use std::cell::Cell;
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use super::source::{self, Rice};
@@ -127,6 +128,10 @@ fn hypr_blur_enabled() -> bool {
     if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none() {
         return true;
     }
+    #[cfg(unix)]
+    if let Some(raw) = crate::hypr_ipc("getoption decoration:blur:enabled") {
+        return parse_hypr_bool(&raw);
+    }
     let Ok(out) = Command::new("hyprctl")
         .args(["getoption", "decoration:blur:enabled"])
         .output()
@@ -146,20 +151,21 @@ fn parse_hypr_bool(raw: &str) -> bool {
         .unwrap_or(true)
 }
 
-thread_local! {
-    /// 0 = untried, 1 = Lua eval (Hyprland 0.55+), 2 = new keyword,
-    /// 3 = legacy keyword, 4 = unavailable.
-    static HYPR_METHOD: Cell<u8> = const { Cell::new(0) };
-    /// Last `(threshold percent, sent at)` so stepper clicks do not fork
-    /// `hyprctl` when the value is unchanged.
-    static LAST_SYNC: Cell<Option<(u8, Instant)>> = const { Cell::new(None) };
-}
+/// 0 = untried, 1 = Lua eval (Hyprland 0.55+), 2 = new keyword,
+/// 3 = legacy keyword, 4 = unavailable.
+static HYPR_METHOD: AtomicU8 = AtomicU8::new(0);
+/// Last `(threshold percent, sent at)` so stepper clicks do not fork
+/// `hyprctl` when the value is unchanged.
+static LAST_SYNC: Mutex<Option<(u8, Instant)>> = Mutex::new(None);
+/// Single-flight guard so concurrent opacity/show calls never pile up forks.
+static SYNC_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
 /// Keep the compositor's Hark layer rule in step with the painted alpha.
 ///
 /// Hyprland 0.55+ exposes a named Lua rule: re-declaring the same name updates
 /// it (and it wins over the user's unnamed config rule because rules apply in
 /// registration order). Older releases use the `layerrule` keyword.
+/// Runs off the GTK main thread so `show()` / slider drags never stall.
 pub(super) fn sync_blur(opacity: f32) {
     if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none() {
         return;
@@ -176,42 +182,60 @@ pub(super) fn sync_blur(opacity: f32) {
     let threshold = blur_threshold(opacity);
     let percent = (threshold * 100.0).round().clamp(0.0, 100.0) as u8;
     let now = Instant::now();
-    let due = LAST_SYNC.with(|last| match last.get() {
-        None => true,
-        Some((last_percent, sent_at)) => last_percent != percent || sent_at.elapsed() >= SYNC_TTL,
-    });
+    let due = LAST_SYNC
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .map_or(true, |(last_percent, sent_at)| {
+            last_percent != percent || sent_at.elapsed() >= SYNC_TTL
+        });
     if !due {
         return;
     }
+    if SYNC_IN_FLIGHT
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+        .is_err()
+    {
+        return;
+    }
 
-    let lua = lua_rule(threshold);
-    let modern = format!("blur on, ignore_alpha {threshold:.2}, match:namespace hark");
-    let legacy = format!("blur, ignorealpha {threshold:.2}, namespace:hark");
-    let method = HYPR_METHOD.with(|m| m.get());
-    let ok = match method {
-        1 => hypr_eval(&lua),
-        2 => hypr_keyword(&modern),
-        3 => hypr_keyword(&legacy),
-        4 => false,
-        _ => {
-            if hypr_eval(&lua) {
-                HYPR_METHOD.with(|m| m.set(1));
-                true
-            } else if hypr_keyword(&modern) {
-                HYPR_METHOD.with(|m| m.set(2));
-                true
-            } else if hypr_keyword(&legacy) {
-                HYPR_METHOD.with(|m| m.set(3));
-                true
-            } else {
-                HYPR_METHOD.with(|m| m.set(4));
-                false
+    std::thread::spawn(move || {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                SYNC_IN_FLIGHT.store(false, Ordering::Release);
             }
         }
-    };
-    if ok {
-        LAST_SYNC.with(|last| last.set(Some((percent, now))));
-    }
+        let _reset = Reset;
+
+        let lua = lua_rule(threshold);
+        let modern = format!("blur on, ignore_alpha {threshold:.2}, match:namespace hark");
+        let legacy = format!("blur, ignorealpha {threshold:.2}, namespace:hark");
+        let method = HYPR_METHOD.load(Ordering::Acquire);
+        let ok = match method {
+            1 => hypr_eval(&lua),
+            2 => hypr_keyword(&modern),
+            3 => hypr_keyword(&legacy),
+            4 => false,
+            _ => {
+                if hypr_eval(&lua) {
+                    HYPR_METHOD.store(1, Ordering::Release);
+                    true
+                } else if hypr_keyword(&modern) {
+                    HYPR_METHOD.store(2, Ordering::Release);
+                    true
+                } else if hypr_keyword(&legacy) {
+                    HYPR_METHOD.store(3, Ordering::Release);
+                    true
+                } else {
+                    HYPR_METHOD.store(4, Ordering::Release);
+                    false
+                }
+            }
+        };
+        if ok {
+            *LAST_SYNC.lock().unwrap_or_else(|p| p.into_inner()) = Some((percent, now));
+        }
+    });
 }
 
 fn lua_rule(threshold: f32) -> String {
@@ -227,6 +251,10 @@ fn lua_rule(threshold: f32) -> String {
 }
 
 fn hypr_eval(lua: &str) -> bool {
+    #[cfg(unix)]
+    if let Some(resp) = crate::hypr_ipc(&format!("eval {lua}")) {
+        return resp.trim() == "ok";
+    }
     let Ok(out) = Command::new("hyprctl").args(["eval", lua]).output() else {
         return false;
     };
@@ -234,6 +262,10 @@ fn hypr_eval(lua: &str) -> bool {
 }
 
 fn hypr_keyword(value: &str) -> bool {
+    #[cfg(unix)]
+    if let Some(resp) = crate::hypr_ipc(&format!("keyword layerrule {value}")) {
+        return resp.trim() == "ok";
+    }
     let Ok(out) = Command::new("hyprctl")
         .args(["keyword", "layerrule", value])
         .output()
