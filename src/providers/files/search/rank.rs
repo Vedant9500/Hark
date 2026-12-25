@@ -308,19 +308,24 @@ pub(super) fn push_heap(
 }
 
 pub(super) fn apply_path_boosts(item: &IndexedPath, q_lower: &str, mut score: i64) -> Option<i64> {
+    // Keep file/folder tie-break boosts compact (max ≈ +860) so they order
+    // files relative to each other without overwhelming frecency or drowning
+    // apps on free-text queries (old stack reached +13k, letting an unused
+    // `/mnt/windows_d/whatpulse` beat WhatsApp and `/mnt/data/zcode-api` beat
+    // Zed). Match bands remain 15k apart (exact 50k, prefix 30k+, contains 15k+).
     if item.is_dir {
-        score += 800;
+        score += 80;
     }
-    score += (40_i64 - item.depth as i64).max(0) * 120;
+    score += (40_i64 - item.depth as i64).max(0) * 6;
 
     if item.low_value && !item.name_lower.contains(q_lower) {
         return None;
     }
     if item.high_value {
-        score += 3_000;
+        score += 220;
     }
     if item.is_mnt {
-        score += 2_500;
+        score += 160;
     }
     if item.low_value {
         score -= 20_000;
@@ -328,10 +333,16 @@ pub(super) fn apply_path_boosts(item: &IndexedPath, q_lower: &str, mut score: i6
     if item.path_lower.contains("/.pi/agent/sessions") {
         score -= 50_000;
     }
+    // Hidden config/data directories (`~/.config/zed`, `~/.local/zed.app`)
+    // should not outrank normal apps or project folders unless the user
+    // explicitly types a dot-prefixed query.
+    if !q_lower.starts_with('.') && item.path_lower.contains("/.") {
+        score -= 3_000;
+    }
     // Zero-alloc equivalent of `path_lower.contains(&format!("/{q_lower}"))`.
     if path_contains_slash_prefixed(q_lower, &item.path_lower) || item.path_lower.ends_with(q_lower)
     {
-        score += 2_000;
+        score += 160;
     }
     if score <= 0 {
         return None;

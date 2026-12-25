@@ -1442,8 +1442,10 @@ mod engine_search_tests {
         assert_eq!(first_kind(&r), Some(ResultKind::Calc));
         assert_eq!(r[0].title, "2h 30min");
         // Unit math renders on the card (title = formatted result).
+        let r = te.engine.search("200MB * 10");
+        assert_eq!(r[0].title, "2 GB");
         let r = te.engine.search("200mb * 10");
-        assert_eq!(r[0].title, "2 gb");
+        assert_eq!(r[0].title, "2 Gb");
         let r = te.engine.search("2km / 5");
         assert_eq!(r[0].title, "400 m");
         let r = te.engine.search("50% of 2h");
@@ -1812,6 +1814,47 @@ mod engine_search_tests {
             first_kind(&results),
             Some(ResultKind::App),
             "more-used app must outrank the folder: {results:?}"
+        );
+    }
+
+    #[test]
+    fn used_app_beats_similarly_prefixed_mount_folder() {
+        // Regression: `/mnt/windows_d/whatpulse` (count 1) outranked WhatsApp
+        // (count 140) on `what`, and `/mnt/data/zcode-api` outranked Zed on `z`
+        // because path boosts stacked ~10–13k above apps.
+        let te = build_engine(
+            &[("whatsapp.desktop", "WhatsApp"), ("dev.zed.Zed.desktop", "Zed")],
+            &[
+                ("/mnt/windows_d/whatpulse", true),
+                ("/mnt/data/zcode-api", true),
+                ("/home/vedant/.config/zed", true),
+            ],
+        );
+        te.engine.record_usage("app:whatsapp.desktop");
+        for _ in 0..10 {
+            te.engine.record_usage("app:dev.zed.Zed.desktop");
+        }
+        te.engine.record_usage("path:/mnt/data/zcode-api");
+
+        let what = te.engine.search("what");
+        assert_eq!(
+            what.first().map(|r| r.title.as_str()),
+            Some("WhatsApp"),
+            "WhatsApp must beat unused /mnt/windows_d/whatpulse: {what:?}"
+        );
+
+        let z = te.engine.search("z");
+        assert_eq!(
+            z.first().map(|r| r.title.as_str()),
+            Some("Zed"),
+            "Zed must beat less-used /mnt/data/zcode-api: {z:?}"
+        );
+
+        let zed = te.engine.search("zed");
+        assert_eq!(
+            zed.first().map(|r| r.title.as_str()),
+            Some("Zed"),
+            "Zed must beat hidden ~/.config/zed: {zed:?}"
         );
     }
 
