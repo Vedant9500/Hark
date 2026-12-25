@@ -34,16 +34,17 @@ const MAX_CODE_LINE_CHARS: usize = 2000;
 const MAX_CODE_LINES: usize = 5000;
 /// Display cap: first N lines shown, each truncated to `MAX_CODE_LINE_CHARS`.
 const DISPLAY_MAX_LINES: usize = 500;
-/// Preview panel width.
-pub const PREVIEW_WIDTH: i32 = 280;
+/// Preview panel width (generous enough for code, text, media & Information rows).
+pub const PREVIEW_WIDTH: i32 = 340;
 /// Image frame inside the panel (4:3).
 const IMAGE_FRAME_WIDTH: i32 = PREVIEW_WIDTH - 32;
 const IMAGE_FRAME_HEIGHT: i32 = IMAGE_FRAME_WIDTH * 3 / 4; // 4:3
 /// Decode target (≈2× frame for HiDPI). Keeps textures small.
 const DECODE_MAX_PX: i32 = IMAGE_FRAME_WIDTH * 2;
-/// Minimum cached-thumb width served directly. Below the frame width the
-/// pixels would upscale ~2× and blur — the full decode runs instead.
-const THUMB_MIN_WIDTH: i32 = IMAGE_FRAME_WIDTH;
+/// Minimum cached-thumb width served directly. FreeDesktop `large` thumbs are
+/// 256px wide — serve those directly, while 128px `normal` thumbs fall through
+/// to full decode instead of upscaling into blur.
+const THUMB_MIN_WIDTH: i32 = 248;
 
 /// True when a cached thumb is big enough to display without upscaling.
 /// Pure so the decode gate stays unit-testable without image files.
@@ -325,31 +326,56 @@ impl PreviewPanel {
         image_title.set_halign(Align::Start);
         image_title.set_ellipsize(gtk::pango::EllipsizeMode::End);
         image_title.set_xalign(0.0);
-        // Bound the panel's minimum width: a long unbreakable filename
-        // (e.g. 120-char underscore Cisco cert names) is one Pango word, so
-        // without this the label's minimum blows past 280px, the window
-        // widens abnormally and the list squeezes. Mirrors icon_title(28).
-        image_title.set_max_width_chars(28);
+        image_title.set_max_width_chars(32);
+        // Hidden source labels keep async writers unchanged; `info_table`
+        // renders them as Tinycast-style key/value rows below.
+        image_title.set_visible(false);
 
         let image_dims = Label::new(None);
         image_dims.add_css_class("hark-preview-meta");
-        image_dims.set_halign(Align::Start);
-        image_dims.set_xalign(0.0);
+        image_dims.set_halign(Align::Center);
+        image_dims.set_xalign(0.5);
+        image_dims.set_visible(false);
 
         let image_meta = Label::new(None);
         image_meta.add_css_class("hark-preview-meta");
         image_meta.set_halign(Align::Start);
         image_meta.set_wrap(true);
         image_meta.set_xalign(0.0);
+        image_meta.set_visible(false);
+
+        let image_info_header = Label::new(Some("Information"));
+        image_info_header.add_css_class("hark-info-header");
+        image_info_header.set_halign(Align::Start);
+        image_info_header.set_xalign(0.0);
+
+        let image_info_table = GtkBox::new(Orientation::Vertical, 0);
+        image_info_table.add_css_class("hark-info-table");
+        image_info_table.set_hexpand(true);
+
+        let image_caption = Label::new(None);
+        image_caption.add_css_class("hark-preview-meta");
+        image_caption.set_halign(Align::Center);
+        image_caption.set_xalign(0.5);
+        image_caption.set_visible(false);
+
+        wire_info_table(
+            &image_info_header,
+            &image_info_table,
+            &image_caption,
+            &image_title,
+            &image_dims,
+            &image_meta,
+            "Dimensions",
+        );
 
         let meta_block = GtkBox::new(Orientation::Vertical, 2);
         meta_block.add_css_class("hark-preview-meta-block");
-        meta_block.append(&image_title);
-        meta_block.append(&image_dims);
-        meta_block.append(&image_meta);
+        meta_block.append(&image_info_header);
+        meta_block.append(&image_info_table);
+        meta_block.append(&image_caption);
 
         image_view.append(&picture);
-        image_view.append(&Separator::new(Orientation::Horizontal));
         image_view.append(&meta_block);
         stack.add_named(&image_view, Some("image"));
 
@@ -394,33 +420,54 @@ impl PreviewPanel {
         code_title.set_halign(Align::Start);
         code_title.set_ellipsize(gtk::pango::EllipsizeMode::End);
         code_title.set_xalign(0.0);
-        // Same minimum-width bound as image_title: source paths can be long
-        // single tokens and this view has no width cap otherwise.
-        code_title.set_max_width_chars(28);
+        code_title.set_max_width_chars(32);
+        code_title.set_visible(false);
 
         let code_dims = Label::new(None);
         code_dims.add_css_class("hark-preview-meta");
         code_dims.set_halign(Align::Start);
         code_dims.set_xalign(0.0);
+        code_dims.set_visible(false);
 
         let code_meta = Label::new(None);
         code_meta.add_css_class("hark-preview-meta");
         code_meta.set_halign(Align::Start);
         code_meta.set_wrap(true);
         code_meta.set_xalign(0.0);
+        code_meta.set_visible(false);
+
+        let code_info_header = Label::new(Some("Information"));
+        code_info_header.add_css_class("hark-info-header");
+        code_info_header.set_halign(Align::Start);
+        code_info_header.set_xalign(0.0);
+
+        let code_info_table = GtkBox::new(Orientation::Vertical, 0);
+        code_info_table.add_css_class("hark-info-table");
+        code_info_table.set_hexpand(true);
+
+        let code_caption = Label::new(None);
+        code_caption.set_visible(false);
+
+        wire_info_table(
+            &code_info_header,
+            &code_info_table,
+            &code_caption,
+            &code_title,
+            &code_dims,
+            &code_meta,
+            "Length",
+        );
 
         let code_meta_block = GtkBox::new(Orientation::Vertical, 2);
         code_meta_block.add_css_class("hark-preview-meta-block");
-        code_meta_block.append(&code_title);
-        code_meta_block.append(&code_dims);
-        code_meta_block.append(&code_meta);
+        code_meta_block.append(&code_info_header);
+        code_meta_block.append(&code_info_table);
 
         let code_view_box = GtkBox::new(Orientation::Vertical, 8);
         code_view_box.add_css_class("hark-preview-body");
         code_view_box.set_hexpand(true);
         code_view_box.set_vexpand(true);
         code_view_box.append(&code_scroll);
-        code_view_box.append(&Separator::new(Orientation::Horizontal));
         code_view_box.append(&code_meta_block);
         stack.add_named(&code_view_box, Some("code"));
 
@@ -557,12 +604,11 @@ impl PreviewPanel {
             self.clear();
             return;
         };
-        // URL-cache hit: paint immediately, no network.
+        // URL-cache hit: paint immediately with zero duplicate article text.
         if let Some((tex, dims)) = self.url_cache.borrow().get(&media.image_url).cloned() {
             *self.last_define.borrow_mut() = Some(item.id.clone());
-            self.image_title.set_text(&item.title);
-            self.image_meta
-                .set_text(media.description.as_deref().unwrap_or("Wikipedia"));
+            self.image_title.set_text("");
+            self.image_meta.set_text("");
             self.image_dims.set_text(&dims);
             self.picture.set_paintable(Some(&tex));
             self.stack.set_visible_child_name("image");
@@ -570,14 +616,10 @@ impl PreviewPanel {
             return;
         }
 
+        // Keep panel closed while fetching so no empty "Loading image…" box
+        // steals 340px next to the article. Reveal smoothly once decoded.
         *self.last_define.borrow_mut() = Some(item.id.clone());
-        self.image_title.set_text(&item.title);
-        self.image_meta
-            .set_text(media.description.as_deref().unwrap_or("Wikipedia"));
-        self.image_dims.set_text("Loading image…");
-        self.picture.set_paintable(Option::<&gdk::Paintable>::None);
-        self.stack.set_visible_child_name("image");
-        self.set_panel_visible(true);
+        self.set_panel_visible(false);
 
         let gen = self.gen.get();
         let this = self.clone();
@@ -608,14 +650,18 @@ impl PreviewPanel {
                 return;
             }
             let Some(mut px) = decoded else {
-                this.image_dims.set_text("Could not load image");
+                // Keep cleanly collapsed instead of showing an error slab.
                 return;
             };
-            px.dims_label = format!("{} × {} · Wikipedia", px.width, px.height);
+            px.dims_label = format!("Wikipedia · {} × {}", px.width, px.height);
             let dims = px.dims_label.clone();
             if let Some(tex) = texture_from_pixels(px) {
+                this.image_title.set_text("");
+                this.image_meta.set_text("");
                 this.image_dims.set_text(&dims);
                 this.picture.set_paintable(Some(&tex));
+                this.stack.set_visible_child_name("image");
+                this.set_panel_visible(true);
                 // LRU insert (cap mirrors the file texture cache).
                 {
                     let mut map = this.url_cache.borrow_mut();
@@ -633,8 +679,6 @@ impl PreviewPanel {
                     }
                     map.insert(url, (tex, dims));
                 }
-            } else {
-                this.image_dims.set_text("Could not load image");
             }
         });
     }
@@ -1010,7 +1054,6 @@ impl PreviewPanel {
             let view = view.clone();
             let dims = dims.clone();
             let stack = stack.clone();
-            let meta2 = meta.clone();
             glib::spawn_future_local(async move {
                 let preview = rx.recv().await.ok().flatten();
                 if gen_cell2.get() != gen || last_path2.borrow().as_ref() != Some(&path_check2) {
@@ -1021,6 +1064,13 @@ impl PreviewPanel {
                     stack.set_visible_child_name("code");
                     return;
                 };
+                let prose = is_prose_file(&path_check2);
+                view.set_show_line_numbers(!prose);
+                view.set_wrap_mode(if prose {
+                    gtk::WrapMode::Word
+                } else {
+                    gtk::WrapMode::Char
+                });
                 view.buffer().set_text(&preview.display);
                 if let Ok(buf) = view.buffer().downcast::<sourceview5::Buffer>() {
                     if preview.highlight_off {
@@ -1040,25 +1090,20 @@ impl PreviewPanel {
                 }
                 let lines_label = if preview.total_lines > 0 {
                     let mut label = format!(
-                        "{} line{} · {meta2}",
+                        "{} line{}",
                         preview.total_lines,
                         if preview.total_lines == 1 { "" } else { "s" }
                     );
                     if preview.truncated {
                         if preview.max_line_chars > MAX_CODE_LINE_CHARS {
-                            label.push_str(&format!(
-                                " · long line truncated ({}+ chars)",
-                                MAX_CODE_LINE_CHARS
-                            ));
+                            label.push_str(" (truncated)");
                         } else {
-                            label.push_str(&format!(
-                                " · truncated (first {DISPLAY_MAX_LINES} lines)"
-                            ));
+                            label.push_str(&format!(" (first {DISPLAY_MAX_LINES})"));
                         }
                     }
                     label
                 } else {
-                    meta2
+                    String::new()
                 };
                 dims.set_text(&lines_label);
                 stack.set_visible_child_name("code");
@@ -1966,8 +2011,7 @@ pub fn media_kind(path: &Path) -> MediaKind {
     if ext_is(
         ext,
         &[
-            "pdf", "doc", "docx", "odt", "rtf", "txt", "md", "epub", "xls", "xlsx", "ppt", "pptx",
-            "csv",
+            "pdf", "doc", "docx", "odt", "rtf", "epub", "xls", "xlsx", "ppt", "pptx",
         ],
     ) {
         return MediaKind::Document;
@@ -1983,12 +2027,129 @@ pub fn media_kind(path: &Path) -> MediaKind {
         &[
             "rs", "py", "js", "ts", "tsx", "jsx", "go", "c", "h", "cpp", "hpp", "java", "kt",
             "swift", "rb", "php", "sh", "bash", "zsh", "toml", "yaml", "yml", "json", "xml",
-            "html", "css", "scss", "vue", "svelte", "lua", "sql",
+            "html", "css", "scss", "vue", "svelte", "lua", "sql", "txt", "md", "markdown", "log",
+            "csv", "conf", "cfg", "ini",
         ],
     ) {
         return MediaKind::Code;
     }
     MediaKind::Other
+}
+
+/// Prose files render cleanly without line numbers and with word wrapping.
+fn is_prose_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| ext_is(e, &["txt", "md", "markdown", "log"]))
+}
+
+/// Wire hidden source labels into a Tinycast-style Information key/value table.
+/// When `title` is empty (e.g. Wikipedia thumbnails), hide the table and show
+/// the quiet centered `caption` instead so article text is never duplicated.
+fn wire_info_table(
+    header: &Label,
+    table: &GtkBox,
+    caption: &Label,
+    title: &Label,
+    dims: &Label,
+    meta: &Label,
+    dims_key: &'static str,
+) {
+    let rebuild = {
+        let header = header.clone();
+        let table = table.clone();
+        let caption = caption.clone();
+        let title = title.clone();
+        let dims = dims.clone();
+        let meta = meta.clone();
+        Rc::new(move || {
+            let t = title.text();
+            let d = dims.text();
+            let m = meta.text();
+            if t.trim().is_empty() {
+                header.set_visible(false);
+                table.set_visible(false);
+                if d.trim().is_empty() {
+                    caption.set_visible(false);
+                } else {
+                    caption.set_text(&d);
+                    caption.set_visible(true);
+                }
+                return;
+            }
+            caption.set_visible(false);
+            header.set_visible(true);
+            table.set_visible(true);
+
+            while let Some(child) = table.first_child() {
+                table.remove(&child);
+            }
+            let rows = build_info_rows(&t, &d, &m, dims_key);
+            for (i, (k, v)) in rows.into_iter().enumerate() {
+                if i > 0 {
+                    table.append(&Separator::new(Orientation::Horizontal));
+                }
+                let row = GtkBox::new(Orientation::Horizontal, 8);
+                row.add_css_class("hark-info-row");
+                let key = Label::new(Some(k));
+                key.add_css_class("hark-info-key");
+                key.set_halign(Align::Start);
+                key.set_xalign(0.0);
+                let val = Label::new(Some(&v));
+                val.add_css_class("hark-info-val");
+                val.set_halign(Align::End);
+                val.set_hexpand(true);
+                val.set_xalign(1.0);
+                val.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+                val.set_max_width_chars(24);
+                row.append(&key);
+                row.append(&val);
+                table.append(&row);
+            }
+        })
+    };
+    for lbl in [title, dims, meta] {
+        let r = rebuild.clone();
+        lbl.connect_label_notify(move |_| r());
+    }
+}
+
+/// Split Hark's compact metadata string (`"2.7 MB · Modified Nov 10, 2025 · JPG"`)
+/// into aligned `(Label, Value)` pairs matching Tinycast's `Information` inspector.
+pub(crate) fn build_info_rows(
+    title: &str,
+    dims: &str,
+    meta: &str,
+    dims_key: &'static str,
+) -> Vec<(&'static str, String)> {
+    let mut rows = vec![("Name", title.to_string())];
+    let d = dims.trim();
+    if !d.is_empty() && !d.contains(" · ") {
+        rows.push((dims_key, d.to_string()));
+    }
+    for part in meta.split(" · ") {
+        let p = part.trim();
+        if p.is_empty() {
+            continue;
+        }
+        if let Some(rest) = p.strip_prefix("Modified ") {
+            rows.push(("Modified", rest.to_string()));
+        } else if p.ends_with(" B")
+            || p.ends_with(" KB")
+            || p.ends_with(" MB")
+            || p.ends_with(" GB")
+        {
+            rows.push(("Size", p.to_string()));
+        } else if p.len() <= 8
+            && p.chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+        {
+            rows.push(("Type", p.to_string()));
+        } else if !rows.iter().any(|(k, _)| *k == dims_key) {
+            rows.push(("Details", p.to_string()));
+        }
+    }
+    rows
 }
 
 #[inline]
@@ -2188,6 +2349,42 @@ mod audio_cap_tests {
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn info_table_parses_file_metadata_rows() {
+        let rows = super::build_info_rows(
+            "Blackhole!.jpg",
+            "3840 × 2160",
+            "2.7 MB · Modified Nov 10, 2025 · JPG",
+            "Dimensions",
+        );
+        assert_eq!(
+            rows,
+            vec![
+                ("Name", "Blackhole!.jpg".to_string()),
+                ("Dimensions", "3840 × 2160".to_string()),
+                ("Size", "2.7 MB".to_string()),
+                ("Modified", "Nov 10, 2025".to_string()),
+                ("Type", "JPG".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn prose_files_route_to_code_without_line_numbers() {
+        use std::path::Path;
+        assert_eq!(
+            super::media_kind(Path::new("README.md")),
+            super::MediaKind::Code
+        );
+        assert_eq!(
+            super::media_kind(Path::new("notes.txt")),
+            super::MediaKind::Code
+        );
+        assert!(super::is_prose_file(Path::new("README.md")));
+        assert!(super::is_prose_file(Path::new("notes.txt")));
+        assert!(!super::is_prose_file(Path::new("main.rs")));
+    }
 }
 
 #[cfg(test)]
@@ -2268,5 +2465,41 @@ mod exif_orientation_tests {
         assert_eq!(px.dims_label, "2 × 4");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn info_table_parses_file_metadata_rows() {
+        let rows = super::build_info_rows(
+            "Blackhole!.jpg",
+            "3840 × 2160",
+            "2.7 MB · Modified Nov 10, 2025 · JPG",
+            "Dimensions",
+        );
+        assert_eq!(
+            rows,
+            vec![
+                ("Name", "Blackhole!.jpg".to_string()),
+                ("Dimensions", "3840 × 2160".to_string()),
+                ("Size", "2.7 MB".to_string()),
+                ("Modified", "Nov 10, 2025".to_string()),
+                ("Type", "JPG".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn prose_files_route_to_code_without_line_numbers() {
+        use std::path::Path;
+        assert_eq!(
+            super::media_kind(Path::new("README.md")),
+            super::MediaKind::Code
+        );
+        assert_eq!(
+            super::media_kind(Path::new("notes.txt")),
+            super::MediaKind::Code
+        );
+        assert!(super::is_prose_file(Path::new("README.md")));
+        assert!(super::is_prose_file(Path::new("notes.txt")));
+        assert!(!super::is_prose_file(Path::new("main.rs")));
     }
 }
