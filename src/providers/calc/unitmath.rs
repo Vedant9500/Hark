@@ -146,9 +146,9 @@ fn bare_value_card(qty: &Qty, shown: &str) -> Option<SearchResult> {
                 super::duration::format_duration(qty.base)
             }
         }
-        Some("data") | Some("area") | Some("speed") | Some("pressure") | Some("energy")
-        | Some("power") | Some("angle") | Some("frequency") => {
-            smart_prefix(qty.base, qty.cat.unwrap_or("data"))
+        Some("data") | Some("data_rate") | Some("area") | Some("speed") | Some("pressure")
+        | Some("energy") | Some("power") | Some("angle") | Some("frequency") => {
+            smart_prefix_for(qty.base, qty.cat.unwrap_or("data"), Some(unit))
         }
         _ => {
             let (df, _) = to_base(display_unit)?;
@@ -483,10 +483,24 @@ fn add_sub(a: Qty, b: Qty, op: char) -> Option<Qty> {
     if !base.is_finite() {
         return None;
     }
+    // Keep a bit-unit marker when both operands are bit units so
+    // `200mb + 100mb` formats as `300 Mb`, while `200MB + 100MB` formats as `300 MB`.
+    let unit = match (a.cat, a.unit.as_deref(), b.unit.as_deref()) {
+        (Some("data") | Some("data_rate"), Some(ua), Some(ub)) => {
+            let ca = normalize_unit(ua);
+            let cb = normalize_unit(ub);
+            if super::units::is_bit_unit(&ca) && super::units::is_bit_unit(&cb) {
+                Some(ca)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
     Some(Qty {
         base,
         cat: a.cat,
-        unit: None,
+        unit,
         display: None,
     })
 }
@@ -606,21 +620,32 @@ fn display_qty(q: &Qty) -> String {
                     }
                 }
             }
-            smart_prefix(q.base, cat)
+            smart_prefix_for(q.base, cat, q.unit.as_deref())
         }
     }
 }
 
 /// Pick the prefix that lands the value ≥ 1 (largest first); falls back to the
-/// smallest prefix. `2km/5` → "400 m", `200mb * 10` → "2 gb".
+/// smallest prefix. `2km/5` → "400 m", `200MB * 10` → "2 GB", `200mb * 10` → "2 Gb".
+#[allow(dead_code)]
 fn smart_prefix(base: f64, cat: &str) -> String {
+    smart_prefix_for(base, cat, None)
+}
+
+fn smart_prefix_for(base: f64, cat: &str, hint_unit: Option<&str>) -> String {
     if !base.is_finite() {
         return format_number(base);
     }
+    let prefer_bits = hint_unit
+        .map(normalize_unit)
+        .is_some_and(|u| super::units::is_bit_unit(&u));
     let list: &[&str] = match cat {
         "length" => &["km", "m", "cm", "mm"],
         "mass" => &["t", "kg", "g", "mg"],
-        "data" => &["tb", "gb", "mb", "kb", "b"],
+        "data" if prefer_bits => &["Pb", "Tb", "Gb", "Mb", "Kb", "b"],
+        "data" => &["PB", "TB", "GB", "MB", "KB", "B"],
+        "data_rate" if prefer_bits => &["Tbps", "Gbps", "Mbps", "Kbps", "bps"],
+        "data_rate" => &["TB/s", "GB/s", "MB/s", "KB/s", "B/s"],
         // Descending by factor: tbsp/tsp sit above ml, otherwise unreachable.
         "volume" => &["gal", "l", "pt", "cup", "tbsp", "tsp", "ml"],
         "area" => &["km2", "ha", "acre", "m2", "ft2", "cm2", "mm2"],
@@ -660,7 +685,8 @@ mod tests {
 
     #[test]
     fn mul_div_by_number() {
-        assert_eq!(t("200mb * 10"), "2 gb");
+        assert_eq!(t("200MB * 10"), "2 GB");
+        assert_eq!(t("200mb * 10"), "2 Gb");
         assert_eq!(t("2km / 5"), "400 m");
         assert_eq!(t("2km/5"), "400 m");
         assert_eq!(t("2km ÷ 5"), "400 m");
@@ -678,15 +704,17 @@ mod tests {
         assert_eq!(t("1km + 500m"), "1.5 km");
         assert_eq!(t("5km + 2km"), "7 km");
         assert_eq!(t("2km - 500m"), "1.5 km");
-        assert_eq!(t("200mb + 100mb"), "300 mb");
-        assert_eq!(t("1gb - 512mb"), "488 mb");
+        assert_eq!(t("200MB + 100MB"), "300 MB");
+        assert_eq!(t("200mb + 100mb"), "300 Mb");
+        assert_eq!(t("1GB - 512MB"), "488 MB");
         assert_eq!(t("100m + 5m"), "105 m");
     }
 
     #[test]
     fn pct_and_tip_of_units() {
         assert_eq!(t("15% of 2km"), "300 m");
-        assert_eq!(t("10% of 200mb"), "20 mb");
+        assert_eq!(t("10% of 200MB"), "20 MB");
+        assert_eq!(t("10% of 200mb"), "20 Mb");
         assert_eq!(t("50% of 2h"), "1h");
         assert_eq!(t("tip 10% on 500g"), "Total 550 g");
     }
@@ -736,8 +764,10 @@ mod tests {
         assert_eq!(r.title, if metric { "2000 g" } else { "4.4092 lb" });
         let r = try_unit_math("500g").expect("500g");
         assert_eq!(r.title, if metric { "0.5 kg" } else { "17.637 oz" });
+        let r = try_unit_math("100MB").expect("100MB");
+        assert_eq!(r.title, "100 MB");
         let r = try_unit_math("100mb").expect("100mb");
-        assert_eq!(r.title, "100 mb");
+        assert_eq!(r.title, "100 Mb");
         let r = try_unit_math("5min").expect("5min");
         assert_eq!(r.title, "5min");
         let r = try_unit_math("15.5 cm").expect("decimal");

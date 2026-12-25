@@ -254,15 +254,39 @@ pub(crate) fn home_default_unit(
             _ => "h",
         },
         "data" => match from {
-            "b" => "kb",
-            "kb" => "mb",
-            "mb" => "gb",
-            "gb" => "tb",
-            "tb" => "pb",
-            "kib" => "mib",
-            "mib" => "gib",
-            "gib" => "tib",
-            _ => "mb",
+            "b" => "B",
+            "B" => "KB",
+            "Kb" => "KB",
+            "KB" => "MB",
+            "Mb" => "MB",
+            "MB" => "GB",
+            "Gb" => "GB",
+            "GB" => "TB",
+            "Tb" => "TB",
+            "TB" => "PB",
+            "Kib" => "KiB",
+            "KiB" => "MiB",
+            "Mib" => "MiB",
+            "MiB" => "GiB",
+            "Gib" => "GiB",
+            "GiB" => "TiB",
+            _ => "MB",
+        },
+        "data_rate" => match from {
+            "bps" => "B/s",
+            "Kbps" => "KB/s",
+            "Mbps" => "MB/s",
+            "Gbps" => "GB/s",
+            "Tbps" => "TB/s",
+            "B/s" => "bps",
+            "KB/s" => "Kbps",
+            "MB/s" => "Mbps",
+            "GB/s" => "Gbps",
+            "TB/s" => "Tbps",
+            "KiB/s" => "MiB/s",
+            "MiB/s" => "MB/s",
+            "GiB/s" => "GB/s",
+            _ => "MB/s",
         },
         "area" if metric => {
             if from == "ha" {
@@ -324,7 +348,15 @@ pub(crate) fn home_default_unit(
 pub(crate) fn split_amount_unit(raw_num: &str, unit_raw: &str) -> Option<(f64, String)> {
     let (num, _, word) = super::util::split_magnitude_word(raw_num);
     if let Some(w) = word {
-        let combined = format!("{w}{unit_raw}");
+        // Preserve original case of the greedy magnitude suffix (`8 K` + `ib`
+        // must recombine as `Kib`, not `kib` → `KiB`).
+        let trimmed = raw_num.trim_end();
+        let orig_w = trimmed
+            .len()
+            .checked_sub(w.len())
+            .and_then(|i| trimmed.get(i..))
+            .unwrap_or(w);
+        let combined = format!("{orig_w}{unit_raw}");
         if let Some(canon) = resolve_unit(&combined) {
             let v = super::util::parse_qty_number(num)?;
             return Some((v, canon));
@@ -336,24 +368,44 @@ pub(crate) fn split_amount_unit(raw_num: &str, unit_raw: &str) -> Option<(f64, S
 
 pub(crate) fn unit_result(value: f64, from: &str, to: &str) -> Option<SearchResult> {
     let (result, label) = convert(value, from, to)?;
+    let badge = if label == "data" {
+        if is_bit_unit(from) || is_bit_unit(to) {
+            "data · bits/bytes"
+        } else {
+            "data"
+        }
+    } else if label == "data_rate" {
+        "data rate"
+    } else {
+        label
+    };
     let formatted = format_number(result);
     let title = format!("{formatted} {to}");
     Some(SearchResult {
         id: format!("conv:{value}:{from}:{to}"),
         title: title.clone(),
-        subtitle: format!("{value} {from} → {to} · {label}"),
+        subtitle: format!("{value} {from} → {to} · {badge}"),
         kind: ResultKind::Conversion,
         score: 10_000,
         icon: Some("accessories-calculator".into()),
         action: Action::Copy(title.clone()),
         conversion: Some(ConversionView {
             left_title: format!("{value} {from}"),
-            left_badge: label.to_string(),
+            left_badge: badge.to_string(),
             right_title: title,
             right_badge: to.to_string(),
         }),
         matched: None,
     })
+}
+
+/// True when a canonical data or data-rate unit measures bits (not bytes).
+pub(crate) fn is_bit_unit(canon: &str) -> bool {
+    matches!(
+        canon,
+        "b" | "Kb" | "Mb" | "Gb" | "Tb" | "Pb" | "Kib" | "Mib" | "Gib" | "Tib"
+            | "bps" | "Kbps" | "Mbps" | "Gbps" | "Tbps"
+    )
 }
 
 /// Exact unit resolve (aliases → canonical).
@@ -389,8 +441,14 @@ pub(crate) fn predict_units(prefix: &str, category: &str, from: &str) -> Vec<Str
         let score = if p.is_empty() {
             // Empty target: suggest common defaults
             50
+        } else if *alias == p || *canon == p {
+            1100
         } else if alias.eq_ignore_ascii_case(p) || canon.eq_ignore_ascii_case(p) {
             1000
+        } else if alias.starts_with(p) {
+            600 - alias.len() as i32
+        } else if canon.starts_with(p) {
+            550 - canon.len() as i32
         } else if alias.len() >= p.len()
             && alias
                 .get(..p.len())
@@ -438,7 +496,14 @@ pub(crate) fn predict_units(prefix: &str, category: &str, from: &str) -> Vec<Str
             "temperature" => &["f", "c", "k"],
             "speed" if metric => &["km/h", "m/s", "mph", "kn"],
             "speed" => &["mph", "km/h", "kn"],
-            "data" => &["mb", "gb", "kib"],
+            "data" => match from {
+                "Mb" | "Gb" | "Kb" | "Tb" | "Pb" | "b" => &["MB", "GB", "KB", "MiB", "B"],
+                _ => &["MB", "GB", "Mb", "MiB", "GiB", "KB", "KiB"],
+            },
+            "data_rate" => match from {
+                "Mbps" | "Gbps" | "Kbps" | "Tbps" | "bps" => &["MB/s", "GB/s", "KB/s", "MiB/s"],
+                _ => &["Mbps", "Gbps", "Kbps", "MB/s", "MiB/s"],
+            },
             "time" => &["min", "h", "d", "s", "wk"],
             "area" => &["ft2", "acre", "ha", "m2"],
             "pressure" => &["kpa", "pa", "bar", "psi"],
@@ -592,19 +657,104 @@ pub(crate) static UNIT_ALIASES: &[(&str, &str)] = &[
     ("yr", "yr"),
     ("year", "yr"),
     ("years", "yr"),
-    // data
+    // data (case-sensitive: b/kb/mb/gb = bits, B/KB/MB/GB = bytes)
     ("b", "b"),
-    ("byte", "b"),
-    ("bytes", "b"),
-    ("kb", "kb"),
-    ("mb", "mb"),
-    ("gb", "gb"),
-    ("tb", "tb"),
-    ("pb", "pb"),
-    ("kib", "kib"),
-    ("mib", "mib"),
-    ("gib", "gib"),
-    ("tib", "tib"),
+    ("bit", "b"),
+    ("bits", "b"),
+    ("B", "B"),
+    ("byte", "B"),
+    ("bytes", "B"),
+    ("kb", "Kb"),
+    ("Kb", "Kb"),
+    ("kbit", "Kb"),
+    ("kbits", "Kb"),
+    ("Kbit", "Kb"),
+    ("Kbits", "Kb"),
+    ("KB", "KB"),
+    ("kB", "KB"),
+    ("mb", "Mb"),
+    ("Mb", "Mb"),
+    ("mbit", "Mb"),
+    ("mbits", "Mb"),
+    ("Mbit", "Mb"),
+    ("Mbits", "Mb"),
+    ("MB", "MB"),
+    ("gb", "Gb"),
+    ("Gb", "Gb"),
+    ("gbit", "Gb"),
+    ("gbits", "Gb"),
+    ("Gbit", "Gb"),
+    ("Gbits", "Gb"),
+    ("GB", "GB"),
+    ("tb", "Tb"),
+    ("Tb", "Tb"),
+    ("tbit", "Tb"),
+    ("tbits", "Tb"),
+    ("Tbit", "Tb"),
+    ("Tbits", "Tb"),
+    ("TB", "TB"),
+    ("pb", "Pb"),
+    ("Pb", "Pb"),
+    ("pbit", "Pb"),
+    ("pbits", "Pb"),
+    ("Pbit", "Pb"),
+    ("Pbits", "Pb"),
+    ("PB", "PB"),
+    ("Kib", "Kib"),
+    ("kibit", "Kib"),
+    ("kibits", "Kib"),
+    ("KiB", "KiB"),
+    ("Mib", "Mib"),
+    ("mibit", "Mib"),
+    ("mibits", "Mib"),
+    ("MiB", "MiB"),
+    ("Gib", "Gib"),
+    ("gibit", "Gib"),
+    ("gibits", "Gib"),
+    ("GiB", "GiB"),
+    ("Tib", "Tib"),
+    ("tibit", "Tib"),
+    ("tibits", "Tib"),
+    ("TiB", "TiB"),
+    ("PiB", "PiB"),
+    // data rates (case-sensitive: Mbps = megabits/s, MB/s = megabytes/s)
+    ("bps", "bps"),
+    ("b/s", "bps"),
+    ("bit/s", "bps"),
+    ("kbps", "Kbps"),
+    ("Kbps", "Kbps"),
+    ("kb/s", "Kbps"),
+    ("Kb/s", "Kbps"),
+    ("kbit/s", "Kbps"),
+    ("mbps", "Mbps"),
+    ("Mbps", "Mbps"),
+    ("mb/s", "Mbps"),
+    ("Mb/s", "Mbps"),
+    ("mbit/s", "Mbps"),
+    ("gbps", "Gbps"),
+    ("Gbps", "Gbps"),
+    ("gb/s", "Gbps"),
+    ("Gb/s", "Gbps"),
+    ("gbit/s", "Gbps"),
+    ("tbps", "Tbps"),
+    ("Tbps", "Tbps"),
+    ("tb/s", "Tbps"),
+    ("Tb/s", "Tbps"),
+    ("tbit/s", "Tbps"),
+    ("B/s", "B/s"),
+    ("Bps", "B/s"),
+    ("KB/s", "KB/s"),
+    ("kB/s", "KB/s"),
+    ("KBps", "KB/s"),
+    ("MB/s", "MB/s"),
+    ("MBps", "MB/s"),
+    ("GB/s", "GB/s"),
+    ("GBps", "GB/s"),
+    ("TB/s", "TB/s"),
+    ("TBps", "TB/s"),
+    ("KiB/s", "KiB/s"),
+    ("MiB/s", "MiB/s"),
+    ("GiB/s", "GiB/s"),
     // area
     ("m2", "m2"),
     ("km2", "km2"),
@@ -691,7 +841,65 @@ pub(crate) static UNIT_ALIASES: &[(&str, &str)] = &[
     ("gigahertz", "ghz"),
 ];
 
+/// Exact case-sensitive lookup for data and data-rate units so bit/byte
+/// symbols (`mb` vs `MB`, `b` vs `B`, `Mbps` vs `MB/s`) are never collapsed
+/// by lowercase folding.
+fn resolve_data_unit_case_sensitive(u: &str) -> Option<&'static str> {
+    match u {
+        // Decimal bytes
+        "B" => Some("B"),
+        "KB" | "kB" => Some("KB"),
+        "MB" => Some("MB"),
+        "GB" => Some("GB"),
+        "TB" => Some("TB"),
+        "PB" => Some("PB"),
+        // Decimal bits (note: `mB` is historically ambiguous/typo for MB or Mb?
+        // In strict SI only lowercase `b` = bit, uppercase `B` = byte.)
+        "b" => Some("b"),
+        "kb" | "Kb" | "kbit" | "kbits" | "Kbit" | "Kbits" => Some("Kb"),
+        "mb" | "Mb" | "mbit" | "mbits" | "Mbit" | "Mbits" => Some("Mb"),
+        "gb" | "Gb" | "gbit" | "gbits" | "Gbit" | "Gbits" => Some("Gb"),
+        "tb" | "Tb" | "tbit" | "tbits" | "Tbit" | "Tbits" => Some("Tb"),
+        "pb" | "Pb" | "pbit" | "pbits" | "Pbit" | "Pbits" => Some("Pb"),
+        // Binary bytes (IEC)
+        "KiB" | "kib" => Some("KiB"),
+        "MiB" | "mib" => Some("MiB"),
+        "GiB" | "gib" => Some("GiB"),
+        "TiB" | "tib" => Some("TiB"),
+        "PiB" | "pib" => Some("PiB"),
+        // Binary bits (IEC)
+        "Kib" | "kibit" | "kibits" | "Kibit" | "Kibits" => Some("Kib"),
+        "Mib" | "mibit" | "mibits" | "Mibit" | "Mibits" => Some("Mib"),
+        "Gib" | "gibit" | "gibits" | "Gibit" | "Gibits" => Some("Gib"),
+        "Tib" | "tibit" | "tibits" | "Tibit" | "Tibits" => Some("Tib"),
+        // Data rates (bits/s)
+        "bps" | "b/s" | "bit/s" | "bits/s" => Some("bps"),
+        "kbps" | "Kbps" | "kb/s" | "Kb/s" | "kbit/s" => Some("Kbps"),
+        "mbps" | "Mbps" | "mb/s" | "Mb/s" | "mbit/s" => Some("Mbps"),
+        "gbps" | "Gbps" | "gb/s" | "Gb/s" | "gbit/s" => Some("Gbps"),
+        "tbps" | "Tbps" | "tb/s" | "Tb/s" | "tbit/s" => Some("Tbps"),
+        // Data rates (bytes/s)
+        "B/s" | "Bps" | "byte/s" | "bytes/s" => Some("B/s"),
+        "KB/s" | "kB/s" | "KBps" | "kBps" => Some("KB/s"),
+        "MB/s" | "MBps" => Some("MB/s"),
+        "GB/s" | "GBps" => Some("GB/s"),
+        "TB/s" | "TBps" => Some("TB/s"),
+        "KiB/s" | "kib/s" | "KiBps" => Some("KiB/s"),
+        "MiB/s" | "mib/s" | "MiBps" => Some("MiB/s"),
+        "GiB/s" | "gib/s" | "GiBps" => Some("GiB/s"),
+        _ => None,
+    }
+}
+
 pub(crate) fn normalize_unit(u: &str) -> String {
+    // Case-sensitive data & data-rate resolution FIRST so `mb` (megabit) and
+    // `MB` (megabyte), `b` (bit) and `B` (byte), `Mbps` and `MB/s` never fold
+    // together.
+    let trimmed = u.trim();
+    if let Some(canon) = resolve_data_unit_case_sensitive(trimmed) {
+        return canon.to_string();
+    }
+
     // Single-pass lowercase + symbol fold (was 6 chained `replace` allocs).
     let mut s = String::with_capacity(u.len());
     for c in u.chars() {
@@ -736,8 +944,27 @@ pub(crate) fn normalize_unit(u: &str) -> String {
         "weeks" | "week" => "wk".into(),
         "months" | "month" => "mo".into(),
         "years" | "year" | "yrs" | "yr" => "yr".into(),
-        "petabytes" | "petabyte" => "pb".into(),
-        "tebibytes" | "tebibyte" => "tib".into(),
+        "petabytes" | "petabyte" | "pbytes" | "pbyte" => "PB".into(),
+        "terabytes" | "terabyte" | "tbytes" | "tbyte" => "TB".into(),
+        "gigabytes" | "gigabyte" | "gbytes" | "gbyte" => "GB".into(),
+        "megabytes" | "megabyte" | "mbytes" | "mbyte" => "MB".into(),
+        "kilobytes" | "kilobyte" | "kbytes" | "kbyte" => "KB".into(),
+        "petabits" | "petabit" | "pbits" | "pbit" => "Pb".into(),
+        "terabits" | "terabit" | "tbits" | "tbit" => "Tb".into(),
+        "gigabits" | "gigabit" | "gbits" | "gbit" => "Gb".into(),
+        "megabits" | "megabit" | "mbits" | "mbit" => "Mb".into(),
+        "kilobits" | "kilobit" | "kbits" | "kbit" => "Kb".into(),
+        "pebibytes" | "pebibyte" | "pib" => "PiB".into(),
+        "tebibytes" | "tebibyte" | "tib" => "TiB".into(),
+        "gibibytes" | "gibibyte" | "gib" => "GiB".into(),
+        "mebibytes" | "mebibyte" | "mib" => "MiB".into(),
+        "kibibytes" | "kibibyte" | "kib" => "KiB".into(),
+        "kibibits" | "kibibit" | "kibits" | "kibit" => "Kib".into(),
+        "mebibits" | "mebibit" | "mibits" | "mibit" => "Mib".into(),
+        "gibibits" | "gibibit" | "gibits" | "gibit" => "Gib".into(),
+        "tebibits" | "tebibit" | "tibits" | "tibit" => "Tib".into(),
+        "bytes" | "byte" => "B".into(),
+        "bits" | "bit" => "b".into(),
         "mps" | "meterspersecond" | "metrespersecond" => "m/s".into(),
         "kilometersperhour" | "kilometresperhour" => "km/h".into(),
         "kilometerspersecond" | "kilometrespersecond" => "km/s".into(),
@@ -854,17 +1081,43 @@ pub(crate) fn to_base(unit: &str) -> Option<(f64, &'static str)> {
         "wk" => Some((604800.0, "time")),
         "mo" => Some((2_629_746.0, "time")),
         "yr" => Some((31_556_952.0, "time")),
-        // data → bytes (binary for kib etc, decimal for kb)
-        "b" => Some((1.0, "data")),
-        "kb" => Some((1000.0, "data")),
-        "mb" => Some((1_000_000.0, "data")),
-        "gb" => Some((1_000_000_000.0, "data")),
-        "tb" => Some((1e12, "data")),
-        "pb" => Some((1e15, "data")),
-        "kib" => Some((1024.0, "data")),
-        "mib" => Some((1024.0_f64.powi(2), "data")),
-        "gib" => Some((1024.0_f64.powi(3), "data")),
-        "tib" => Some((1024.0_f64.powi(4), "data")),
+        // data → bytes (1 byte = 8 bits; decimal SI for KB/MB/GB, binary IEC for KiB/MiB/GiB)
+        "B" => Some((1.0, "data")),
+        "KB" => Some((1000.0, "data")),
+        "MB" => Some((1_000_000.0, "data")),
+        "GB" => Some((1_000_000_000.0, "data")),
+        "TB" => Some((1e12, "data")),
+        "PB" => Some((1e15, "data")),
+        "KiB" => Some((1024.0, "data")),
+        "MiB" => Some((1024.0_f64.powi(2), "data")),
+        "GiB" => Some((1024.0_f64.powi(3), "data")),
+        "TiB" => Some((1024.0_f64.powi(4), "data")),
+        "PiB" => Some((1024.0_f64.powi(5), "data")),
+        // data (bits → bytes: divide by 8)
+        "b" => Some((0.125, "data")),
+        "Kb" => Some((125.0, "data")),
+        "Mb" => Some((125_000.0, "data")),
+        "Gb" => Some((125_000_000.0, "data")),
+        "Tb" => Some((1.25e11, "data")),
+        "Pb" => Some((1.25e14, "data")),
+        "Kib" => Some((1024.0 / 8.0, "data")),
+        "Mib" => Some((1024.0_f64.powi(2) / 8.0, "data")),
+        "Gib" => Some((1024.0_f64.powi(3) / 8.0, "data")),
+        "Tib" => Some((1024.0_f64.powi(4) / 8.0, "data")),
+        // data rate → bytes/s
+        "bps" => Some((0.125, "data_rate")),
+        "Kbps" => Some((125.0, "data_rate")),
+        "Mbps" => Some((125_000.0, "data_rate")),
+        "Gbps" => Some((125_000_000.0, "data_rate")),
+        "Tbps" => Some((1.25e11, "data_rate")),
+        "B/s" => Some((1.0, "data_rate")),
+        "KB/s" => Some((1000.0, "data_rate")),
+        "MB/s" => Some((1_000_000.0, "data_rate")),
+        "GB/s" => Some((1_000_000_000.0, "data_rate")),
+        "TB/s" => Some((1e12, "data_rate")),
+        "KiB/s" => Some((1024.0, "data_rate")),
+        "MiB/s" => Some((1024.0_f64.powi(2), "data_rate")),
+        "GiB/s" => Some((1024.0_f64.powi(3), "data_rate")),
         // speed → m/s
         "m/s" => Some((1.0, "speed")),
         "km/h" => Some((1000.0 / 3600.0, "speed")),
@@ -918,6 +1171,21 @@ pub(crate) fn to_base(unit: &str) -> Option<(f64, &'static str)> {
 #[cfg(test)]
 mod tests {
     use super::{home_default_unit, try_conversion, try_conversion_predict, try_unit_home};
+
+    #[test]
+    fn mb_vs_upper_mb_distinguish_bits_from_bytes() {
+        assert_eq!(try_conversion("100 mb to MB").expect("mb→MB").title, "12.5 MB");
+        assert_eq!(try_conversion("100 MB to mb").expect("MB→Mb").title, "800 Mb");
+        assert_eq!(try_conversion("1 GB to Mb").expect("GB→Mb").title, "8000 Mb");
+        assert_eq!(try_conversion("8 b to B").expect("b→B").title, "1 B");
+        assert_eq!(try_conversion("1 B to b").expect("B→b").title, "8 b");
+        assert_eq!(try_conversion("100 Mbps to MB/s").expect("Mbps→MB/s").title, "12.5 MB/s");
+        assert_eq!(try_conversion("10 MB/s to Mbps").expect("MB/s→Mbps").title, "80 Mbps");
+        assert_eq!(try_conversion("1 GB to MiB").expect("GB→MiB").title, "953.674 MiB");
+        assert_eq!(try_conversion("100 Mbit to MB").expect("Mbit→MB").title, "12.5 MB");
+        assert_eq!(try_conversion("100 megabytes to Mb").expect("megabytes→Mb").title, "800 Mb");
+        assert_eq!(try_conversion("8 Kib to KiB").expect("Kib→KiB").title, "1 KiB");
+    }
 
     #[test]
     fn speed_units_complete() {
