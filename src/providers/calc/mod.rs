@@ -158,9 +158,22 @@ fn looks_like_plain_text(q: &str) -> bool {
     }
     // Currency symbols
     if q.chars()
-        .any(|c| matches!(c, '$' | '€' | '£' | '¥' | '₹' | '₩' | '₽'))
+        .any(|c| matches!(c, '$' | '€' | '£' | '¥' | '￥' | '₹' | '₩' | '₽' | '₺' | '฿' | '₫' | '₱' | '₪' | '৳'))
     {
         return false;
+    }
+    // Bare two-currency pair without digits or connectors (`usd inr`, `eur gbp`).
+    {
+        let mut parts = q.split_whitespace();
+        if let (Some(a), Some(b), None) = (parts.next(), parts.next(), parts.next()) {
+            if a.len() == 3
+                && b.len() == 3
+                && crate::providers::fx::is_currency(a)
+                && crate::providers::fx::is_currency(b)
+            {
+                return false;
+            }
+        }
     }
     // Keep natural/datetime keywords
     if q.eq_ignore_ascii_case("now")

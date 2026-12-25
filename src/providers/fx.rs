@@ -72,7 +72,7 @@ impl FxStore {
         }
 
         // One read lock: compute conversion + staleness, then refresh after drop.
-        let (converted, stale) = {
+        let (converted, need_refresh) = {
             let g = self.shared.cache.read().unwrap_or_else(|p| p.into_inner());
             match g.as_ref() {
                 None => (None, true),
@@ -83,7 +83,7 @@ impl FxStore {
                         rate_vs_base(cache, &to).and_then(|to_rate| {
                             let out = convert_amount(amount, from_rate, to_rate)?;
                             let meta = if stale {
-                                format!("ECB {} · stale cache", cache.date)
+                                format!("ECB {} · stale", cache.date)
                             } else if age > 300 {
                                 format!("ECB {} · cached", cache.date)
                             } else {
@@ -92,11 +92,14 @@ impl FxStore {
                             Some((out, meta))
                         })
                     });
-                    (converted, stale)
+                    // Also trigger a refresh when either currency is missing from
+                    // an older ECB-only disk cache so the supplement fills it in.
+                    let missing = converted.is_none();
+                    (converted, stale || missing)
                 }
             }
         };
-        if stale {
+        if need_refresh {
             self.schedule_background_refresh();
         }
         converted
@@ -168,8 +171,13 @@ fn convert_amount(amount: f64, from_rate: f64, to_rate: f64) -> Option<f64> {
 /// Normalize currency token (code or symbol) → ISO code
 pub fn normalize_currency(token: &str) -> Option<&'static str> {
     let t = token.trim();
-    // symbols
+    // symbols (multi-char prefixes before single-char)
     match t {
+        "A$" | "AU$" => return Some("AUD"),
+        "C$" | "CA$" => return Some("CAD"),
+        "HK$" => return Some("HKD"),
+        "S$" => return Some("SGD"),
+        "NZ$" => return Some("NZD"),
         "$" | "💵" => return Some("USD"),
         "€" => return Some("EUR"),
         "£" => return Some("GBP"),
@@ -178,47 +186,68 @@ pub fn normalize_currency(token: &str) -> Option<&'static str> {
         "₩" => return Some("KRW"),
         "₽" => return Some("RUB"),
         "₺" => return Some("TRY"),
-        "A$" | "AU$" => return Some("AUD"),
-        "C$" | "CA$" => return Some("CAD"),
+        "฿" => return Some("THB"),
+        "₫" => return Some("VND"),
+        "₱" => return Some("PHP"),
+        "₪" => return Some("ILS"),
+        "৳" => return Some("BDT"),
         _ => {}
     }
-    let u = t.to_uppercase();
+    let u = t.trim_end_matches('.').to_uppercase();
     match u.as_str() {
         "USD" | "DOLLAR" | "DOLLARS" | "BUCK" | "BUCKS" => Some("USD"),
         "EUR" | "EURO" | "EUROS" => Some("EUR"),
-        "GBP" | "POUND" | "POUNDS" | "STERLING" => Some("GBP"),
+        "GBP" | "POUND" | "POUNDS" | "STERLING" | "QUID" => Some("GBP"),
         "INR" | "RUPEE" | "RUPEES" | "RS" => Some("INR"),
         "JPY" | "YEN" => Some("JPY"),
         "CNY" | "RMB" | "YUAN" => Some("CNY"),
         "AUD" => Some("AUD"),
         "CAD" => Some("CAD"),
-        "CHF" => Some("CHF"),
+        "CHF" | "FRANC" | "FRANCS" => Some("CHF"),
         "HKD" => Some("HKD"),
         "SGD" => Some("SGD"),
         "KRW" | "WON" => Some("KRW"),
-        "MXN" => Some("MXN"),
+        "MXN" | "PESO" | "PESOS" => Some("MXN"),
         "BRL" | "REAL" | "REAIS" => Some("BRL"),
         "ZAR" | "RAND" => Some("ZAR"),
         "SEK" => Some("SEK"),
         "NOK" => Some("NOK"),
         "DKK" => Some("DKK"),
-        "PLN" => Some("PLN"),
-        "TRY" => Some("TRY"),
-        "RUB" => Some("RUB"),
-        "AED" => Some("AED"),
-        "SAR" => Some("SAR"),
-        "THB" => Some("THB"),
-        "IDR" => Some("IDR"),
+        "PLN" | "ZLOTY" => Some("PLN"),
+        "TRY" | "LIRA" => Some("TRY"),
+        "RUB" | "RUBLE" | "RUBLES" => Some("RUB"),
+        "AED" | "DIRHAM" | "DIRHAMS" => Some("AED"),
+        "SAR" | "RIYAL" | "RIYALS" => Some("SAR"),
+        "QAR" => Some("QAR"),
+        "KWD" => Some("KWD"),
+        "BHD" => Some("BHD"),
+        "OMR" => Some("OMR"),
+        "JOD" => Some("JOD"),
+        "THB" | "BAHT" => Some("THB"),
+        "IDR" | "RUPIAH" => Some("IDR"),
         "PHP" => Some("PHP"),
-        "MYR" => Some("MYR"),
+        "MYR" | "RINGGIT" => Some("MYR"),
         "NZD" => Some("NZD"),
         "TWD" => Some("TWD"),
-        "ILS" => Some("ILS"),
+        "ILS" | "SHEKEL" | "SHEKELS" => Some("ILS"),
         "CZK" => Some("CZK"),
         "HUF" => Some("HUF"),
         "RON" => Some("RON"),
         "BGN" => Some("BGN"),
         "ISK" => Some("ISK"),
+        "PKR" => Some("PKR"),
+        "BDT" | "TAKA" => Some("BDT"),
+        "LKR" => Some("LKR"),
+        "NPR" => Some("NPR"),
+        "VND" | "DONG" => Some("VND"),
+        "EGP" => Some("EGP"),
+        "NGN" | "NAIRA" => Some("NGN"),
+        "KES" => Some("KES"),
+        "CLP" => Some("CLP"),
+        "COP" => Some("COP"),
+        "PEN" => Some("PEN"),
+        "ARS" => Some("ARS"),
+        "UAH" => Some("UAH"),
         _ => None,
     }
 }
@@ -227,23 +256,101 @@ pub fn is_currency(token: &str) -> bool {
     normalize_currency(token).is_some()
 }
 
+/// Format a numeric amount with ASCII thousands separators (`1,234.56`).
+pub fn format_grouped(amount: f64, decimals: usize) -> String {
+    let raw = format!("{amount:.decimals$}");
+    let (sign, rest) = match raw.strip_prefix('-') {
+        Some(r) => ("-", r),
+        None => ("", raw.as_str()),
+    };
+    let (int_part, frac_part) = match rest.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (rest, None),
+    };
+    let mut out = String::with_capacity(raw.len() + int_part.len() / 3);
+    out.push_str(sign);
+    for (i, ch) in int_part.bytes().enumerate() {
+        if i > 0 && (int_part.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch as char);
+    }
+    if let Some(f) = frac_part {
+        out.push('.');
+        out.push_str(f);
+    }
+    out
+}
+
 pub fn format_money(amount: f64, code: &str) -> String {
     let zero_dec = matches!(code, "JPY" | "KRW" | "VND" | "IDR" | "CLP");
     if zero_dec {
-        format!("{:.0} {code}", amount.round())
+        format!("{} {code}", format_grouped(amount.round(), 0))
+    } else if amount.abs() > 0.0 && amount.abs() < 0.01 {
+        format!("{amount:.4} {code}")
     } else {
-        format!("{amount:.2} {code}")
+        format!("{} {code}", format_grouped(amount, 2))
     }
 }
 
 fn fetch_rates() -> Option<RatesCache> {
-    // Frankfurter: latest EUR-based rates (in-process HTTP — no curl spawn).
-    // Background agent: first DNS resolution in a fresh process can take 5s+,
-    // which the fast UI request agent would abort.
-    let body =
+    // Primary: Frankfurter (authoritative ECB rates for ~30 core currencies).
+    // Supplement: open.er-api.com fills currencies ECB dropped (AED, SAR, RUB,
+    // PKR, BDT, VND, TWD, QAR, KWD, ...) and acts as fallback when Frankfurter
+    // is unavailable.
+    let primary =
         crate::providers::http::get_bytes_background("https://api.frankfurter.dev/v1/latest")
-            .ok()?;
-    parse_rates_body(&body)
+            .ok()
+            .and_then(|b| parse_rates_body(&b));
+    let supplement =
+        crate::providers::http::get_bytes_background("https://open.er-api.com/v6/latest/EUR")
+            .ok()
+            .and_then(|b| parse_er_api_body(&b));
+    match (primary, supplement) {
+        (Some(mut ecb), Some(extra)) => {
+            for (k, v) in extra.rates {
+                ecb.rates.entry(k).or_insert(v);
+            }
+            Some(ecb)
+        }
+        (Some(ecb), None) => Some(ecb),
+        (None, Some(extra)) => Some(extra),
+        (None, None) => None,
+    }
+}
+
+/// Parse `open.er-api.com/v6/latest/EUR` into a [`RatesCache`].
+fn parse_er_api_body(body: &[u8]) -> Option<RatesCache> {
+    #[derive(Deserialize)]
+    struct ErApi {
+        result: String,
+        base_code: String,
+        time_last_update_unix: u64,
+        rates: HashMap<String, f64>,
+    }
+    let api: ErApi = serde_json::from_slice(body).ok()?;
+    if api.result != "success" || !api.base_code.eq_ignore_ascii_case("eur") {
+        return None;
+    }
+    let dt = chrono::DateTime::from_timestamp(api.time_last_update_unix as i64, 0)?;
+    let date = dt.date_naive().format("%Y-%m-%d").to_string();
+    if !iso_date_ok(&date) || !date_within_days(&date, chrono::Local::now().date_naive(), 45) {
+        return None;
+    }
+    let filtered: HashMap<String, f64> = api
+        .rates
+        .into_iter()
+        .filter(|(k, v)| k.len() == 3 && v.is_finite() && *v > 0.0)
+        .collect();
+    if filtered.is_empty() || !sane_rates(&filtered) {
+        return None;
+    }
+    Some(RatesCache {
+        base: "EUR".into(),
+        date,
+        rates: filtered,
+        fetched_at: now_secs(),
+    })
 }
 
 /// Every rate (network or disk) must be finite and positive — zero poisons
