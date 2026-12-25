@@ -42,11 +42,11 @@ const IMAGE_FRAME_HEIGHT: i32 = 234;
 /// Decode target (≈2× frame for HiDPI). Keeps textures small.
 const DECODE_MAX_PX: i32 = IMAGE_FRAME_WIDTH * 2;
 /// Max rendered height for tall PDFs (2× height available above the 4-row
-/// Information table inside the 480px split window so PDFs extend down to
-/// Information at full preview width instead of leaving a dead gap).
-const PDF_PREVIEW_MAX_HEIGHT: i32 = 512;
-/// Fraction of a cropped PDF preview height faded gently to transparent.
-const PDF_BOTTOM_FADE_FRAC: f32 = 0.18;
+/// Information table inside the 480px split window so PDFs dissolve right
+/// into the Information header with no dead gap).
+const PDF_PREVIEW_MAX_HEIGHT: i32 = 536;
+/// Fraction of a cropped PDF preview height faded gradually to transparent.
+const PDF_BOTTOM_FADE_FRAC: f32 = 0.34;
 /// Minimum cached-thumb width served directly. FreeDesktop `large` thumbs are
 /// 256px wide — serve those directly, while 128px `normal` thumbs fall through
 /// to full decode instead of upscaling into blur.
@@ -303,7 +303,7 @@ impl PreviewPanel {
         stack.add_named(&icon_view, Some("icon"));
 
         // Image preview
-        let image_view = GtkBox::new(Orientation::Vertical, 10);
+        let image_view = GtkBox::new(Orientation::Vertical, 6);
         image_view.add_css_class("hark-preview-body");
         image_view.set_hexpand(true);
         image_view.set_vexpand(true);
@@ -1967,9 +1967,11 @@ fn crop_and_fade_pdf_bottom(px: DecodedPixels, max_height: i32, fade_frac: f32) 
         } else {
             let remaining = (dst_h - 1).saturating_sub(y) as f32;
             let t = (remaining / fade_rows as f32).clamp(0.0, 1.0);
-            // Quarter-sine ease: zero slope where the fade begins (no crease),
-            // keeps text bright longer, and softens gently to transparent.
-            (t * std::f32::consts::FRAC_PI_2).sin()
+            // Gamma-weighted smoothstep: zero slope at both ends (no top
+            // crease, no bottom rounded-corner cliff) and accounts for sRGB
+            // brightness so the white page dissolves gradually into Information.
+            let s = t * t * (3.0 - 2.0 * t);
+            s.powf(1.8)
         };
         let src_row = y * src_stride;
         let dst_row = y * dst_stride;
