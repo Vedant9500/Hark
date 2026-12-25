@@ -878,32 +878,6 @@ fn wikipedia_summary(title: &str) -> Result<DefineHit, MissKind> {
     parse_wikipedia_body(&bytes).map_err(|_| MissKind::NotFound)
 }
 
-/// `generator=prefixsearch` is the search box's title completion:
-/// case-insensitive, redirect-aware (`cpu` → Central processing unit),
-/// typo-tolerant (`linux sebastian` → Linus Sebastian) and ranked. Only
-/// rank + disambiguation flags are requested, keeping the reply tiny.
-#[cfg(test)]
-fn wikipedia_resolve_title(term: &str) -> Result<Resolved, MissKind> {
-    let bytes = crate::providers::http::get_bytes_query(
-        "https://en.wikipedia.org/w/api.php",
-        &[
-            ("action", "query"),
-            ("format", "json"),
-            ("formatversion", "2"),
-            ("generator", "prefixsearch"),
-            ("gpssearch", term),
-            ("gpsnamespace", "0"),
-            ("gpslimit", WIKI_CANDIDATES),
-            ("redirects", "1"),
-            ("prop", "pageprops"),
-            ("ppprop", "disambiguation"),
-        ],
-    )
-    .map_err(|e| classify_http_err(&e))?;
-    let list_all = term.to_ascii_lowercase().ends_with(DISAMBIG_SUFFIX);
-    parse_wikipedia_search(&bytes, list_all).map_err(|_| MissKind::NotFound)
-}
-
 /// Candidates per lookup: the top match plus room for its qualified senses
 /// (`Python (programming language)`) when the top is a disambiguation page.
 const WIKI_CANDIDATES: &str = "5";
@@ -2211,9 +2185,18 @@ mod tests {
             CombinedOutcome::Hit(h) => {
                 assert_eq!(h.title, "Linus Sebastian");
                 assert_eq!(h.extract, "Canadian YouTuber.");
-                assert_eq!(h.description.as_deref(), Some("Canadian YouTuber (born 1986)"));
-                assert_eq!(h.page_url.as_deref(), Some("https://en.wikipedia.org/wiki/Linus_Sebastian"));
-                assert_eq!(h.image_url.as_deref(), Some("https://thumb.wikimedia.org/a.jpg"));
+                assert_eq!(
+                    h.description.as_deref(),
+                    Some("Canadian YouTuber (born 1986)")
+                );
+                assert_eq!(
+                    h.page_url.as_deref(),
+                    Some("https://en.wikipedia.org/wiki/Linus_Sebastian")
+                );
+                assert_eq!(
+                    h.image_url.as_deref(),
+                    Some("https://thumb.wikimedia.org/a.jpg")
+                );
             }
             _ => panic!("expected direct Hit"),
         }

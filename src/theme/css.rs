@@ -139,25 +139,32 @@ pub fn render_with_opacity(
     // a sharp square block over the wallpaper (docs/hyprland-layer-corners.md).
     let (border, border_soft, shell_shadow) = if is_light {
         (
-            rgba(&theme.outline_variant, 0.85),
-            rgba(&theme.outline_variant, 0.70),
-            "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.60), inset 0 0 0 1px rgba(0, 0, 0, 0.08);",
+            rgba(&theme.outline_variant, 0.55),
+            rgba(&theme.outline_variant, 0.35),
+            "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.75), inset 0 0 0 1px rgba(0, 0, 0, 0.06);",
         )
     } else {
         (
-            rgba(&theme.outline_variant, 0.75),
-            rgba(&theme.outline_variant, 0.62),
-            "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.12), inset 0 0 0 1px rgba(255, 255, 255, 0.05);",
+            rgba(&theme.outline_variant, 0.45),
+            rgba(&theme.outline_variant, 0.28),
+            "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.14), inset 0 0 0 1px rgba(255, 255, 255, 0.05);",
         )
     };
     // Selected-row bevel: single-scanline inset top light, zero blur.
-    // Blurred outer shadows force an offscreen repaint per row per scroll
-    // frame; a 1px inset is one cached fill. Light themes get a stronger
-    // white glint, dark themes a faint one (black casts are invisible).
     let row_bevel = if is_light {
-        "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.50);"
+        "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.65);"
     } else {
-        "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.09);"
+        "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.08);"
+    };
+    let footer_bg = if is_light {
+        "rgba(0, 0, 0, 0.035)"
+    } else {
+        "rgba(0, 0, 0, 0.16)"
+    };
+    let keycap_bg = if is_light {
+        rgba(&theme.on_surface, 0.07)
+    } else {
+        rgba(&theme.on_surface, 0.09)
     };
 
     let shell_bg = frosted_shell(theme, base, ui.frost);
@@ -174,16 +181,20 @@ pub fn render_with_opacity(
     let popover_bg = rgba(&theme.surface_container_high, 1.0);
     let popover_bg_solid = rgba(&theme.surface_container_high, 1.0);
     let search_bg = rgba(&theme.surface_container_high, (base + 0.05).min(1.0));
-    let hover_bg = rgba(&theme.on_surface, 0.06);
-    let selected_bg = rgba(&primary, 0.18);
-    // Selected row: clearly above hover (0.06 vs 0.14) so the active item
-    // reads at a glance. Same on_surface wash language — no bright solid
-    // block over the semi-transparent shell. Edge comes from a 1px border
-    // + inset top glint in the rule below, not from blur.
-    let row_selected_bg = rgba(&theme.on_surface, 0.14);
-    // Icon tile: faint flat fill that unifies mixed app/folder glyphs into
-    // one rhythm. Static background-color + 1px border, no blur, no shadow.
-    let icon_tile_bg = rgba(&theme.on_surface, 0.07);
+    let hover_bg = rgba(&theme.on_surface, 0.05);
+    let selected_bg = rgba(&primary, 0.16);
+    // Selected row: Raycast/Tinycast quiet translucent pill — crisp without
+    // looking like a heavy solid rectangle over the shell.
+    let row_selected_bg = if is_light {
+        rgba(&theme.on_surface, 0.08)
+    } else {
+        rgba(&theme.on_surface, 0.10)
+    };
+    let row_selected_border = if is_light {
+        rgba(&theme.on_surface, 0.10)
+    } else {
+        rgba(&theme.on_surface, 0.11)
+    };
     let hint = &theme.on_surface_variant;
     let empty = &theme.on_surface_variant;
     let subtitle = &theme.on_surface_variant;
@@ -278,9 +289,9 @@ window.hark-window .hark-shell > stack > * {{
   min-height: 0;
 }}
 
-/* --- Header / search (Raycast: flush top, no boxed field) --- */
+/* --- Header / search (Raycast/Tinycast: flush top, balanced optical rhythm) --- */
 window.hark-window .hark-header {{
-  padding: 14px 16px 6px 16px;
+  padding: 13px 18px 11px 18px;
   background-color: transparent;
 }}
 
@@ -289,14 +300,14 @@ window.hark-window .hark-search {{
   background-image: none;
   border: none;
   border-radius: 0;
-  padding: 2px 4px;
+  padding: 2px 2px;
   font-size: {search_fs};
   font-weight: 500;
   color: {on_surface};
   caret-color: {primary};
   outline: none;
   box-shadow: none;
-  min-height: 28px;
+  min-height: 30px;
 }}
 
 window.hark-window .hark-search:focus {{
@@ -368,7 +379,7 @@ window.hark-window .hark-sep {{
   background-color: {border_soft};
   min-height: 1px;
   margin: 0;
-  opacity: 0.9;
+  opacity: 0.75;
 }}
 
 /* --- Results body --- */
@@ -576,12 +587,14 @@ window.hark-window .hark-preview-picture {{
   min-height: 186px;
 }}
 
+/* App icons render frameless (no clunky double-bordered box around rounded
+   desktop icons), matching Raycast & Tinycast. */
 window.hark-window .hark-row-icon {{
-  background-color: {icon_tile_bg};
-  border: 1px solid {border_soft};
-  border-radius: 8px;
-  padding: 4px;
-  margin-right: 4px;
+  background-color: transparent;
+  border: none;
+  border-radius: 6px;
+  padding: 0;
+  margin-right: 2px;
   opacity: 1;
   min-width: {icon_size}px;
   min-height: {icon_size}px;
@@ -615,16 +628,14 @@ window.hark-window .hark-results > row {{
   box-shadow: none;
   border-radius: {row_radius}px;
   padding: 0;
-  /* Horizontal inset keeps the rounded highlight off the preview separator
-     and window edges; 6px also lands row text near the search field's 16px. */
-  margin: 2px 6px;
-  /* let content define height — fixed min-height was clipping glyphs */
-  min-height: 52px;
+  /* Horizontal inset matches header/footer rhythm cleanly. */
+  margin: 1px 8px;
+  min-height: 44px;
 }}
 
 window.hark-window .hark-row-inner {{
   border-radius: {row_radius}px;
-  padding: 9px 12px;
+  padding: 6px 10px;
   background-color: transparent;
 }}
 
@@ -635,15 +646,19 @@ window.hark-window .hark-results > row:hover {{
 window.hark-window .hark-results > row:selected,
 window.hark-window .hark-results > row:selected:hover {{
   background-color: {row_selected_bg};
-  border: 1px solid {border};
+  border: 1px solid {row_selected_border};
   {row_bevel}
   outline: none;
 }}
 
-/* Subtitle sits back (0.70) so the title leads; selection lifts it slightly
-   without ever matching title brightness — brightness = closeness. */
+/* Subtitle stays clearly legible and lifts subtly on selection. */
 window.hark-window .hark-results > row:selected .hark-subtitle {{
-  opacity: 0.9;
+  opacity: 0.92;
+}}
+
+window.hark-window .hark-results > row:selected .hark-badge {{
+  opacity: 0.85;
+  color: {on_surface};
 }}
 
 window.hark-window .hark-title {{
@@ -653,28 +668,28 @@ window.hark-window .hark-title {{
   /* avoid glyph tops/bottoms being clipped by tight allocation */
   min-height: 18px;
   padding-top: 1px;
-  padding-bottom: 1px;
+  padding-bottom: 0;
 }}
 
 window.hark-window .hark-subtitle {{
   color: {subtitle};
   font-size: {subtitle_fs};
-  opacity: 0.7;
+  opacity: 0.80;
   min-height: 16px;
-  padding-top: 1px;
+  padding-top: 0;
   padding-bottom: 1px;
 }}
 
 window.hark-window .hark-badge {{
   background-color: transparent;
   color: {hint};
-  border-radius: 0;
-  padding: 0 2px;
+  border-radius: 5px;
+  padding: 2px 5px;
   font-size: {badge_fs};
   font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
-  opacity: 0.65;
+  letter-spacing: 0.05em;
+  opacity: 0.52;
 }}
 
 window.hark-window .hark-badge.calc,
@@ -775,37 +790,39 @@ window.hark-window .hark-conv-left .hark-conv-title {{
 }}
 
 window.hark-window .hark-conv-right .hark-conv-title {{
-  font-size: 26px;
+  font-size: 28px;
   font-weight: 700;
 }}
 
 window.hark-window .hark-conv-badge {{
   background-color: {conv_badge_bg};
   color: {hint};
-  border-radius: 8px;
+  border-radius: 7px;
   padding: 3px 8px;
   font-size: 11px;
   font-weight: 500;
-  opacity: 0.8;
+  opacity: 0.88;
   font-feature-settings: "tnum" 1;
 }}
 
-/* --- Footer (Raycast action bar) --- */
+/* --- Footer (Raycast/Tinycast anchored action bar) --- */
 window.hark-window .hark-footer {{
-  padding: 7px 12px;
-  background-color: transparent;
-  min-height: 34px;
+  padding: 7px 14px;
+  background-color: {footer_bg};
+  border-bottom-left-radius: {radius}px;
+  border-bottom-right-radius: {radius}px;
+  min-height: 36px;
 }}
 
 window.hark-window .hark-footer-primary {{
-  padding: 0 2px;
+  padding: 0 4px 0 0;
 }}
 
 window.hark-window .hark-footer-action {{
   color: {on_surface};
   font-size: 12px;
-  font-weight: 500;
-  opacity: 0.85;
+  font-weight: 600;
+  opacity: 0.88;
 }}
 
 window.hark-window .hark-footer-actions {{
@@ -813,22 +830,23 @@ window.hark-window .hark-footer-actions {{
 }}
 
 window.hark-window .hark-footer-div {{
-  color: {hint};
-  font-size: 11px;
-  opacity: 0.28;
-  padding: 0 10px;
+  background-color: {border_soft};
+  min-width: 1px;
+  min-height: 14px;
+  margin: 0 10px;
+  opacity: 0.85;
 }}
 
 window.hark-window .hark-keycap {{
-  background-color: {hover_bg};
+  background-color: {keycap_bg};
   color: {on_surface};
   border: 1px solid {border_soft};
-  border-radius: 6px;
-  padding: 2px 6px;
-  font-size: 10.5px;
+  border-radius: 5px;
+  padding: 2px 5px;
+  font-size: 10px;
   font-weight: 600;
-  min-width: 14px;
-  opacity: 1;
+  min-width: 16px;
+  opacity: 0.92;
   letter-spacing: 0.01em;
 }}
 

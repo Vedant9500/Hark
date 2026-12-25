@@ -293,7 +293,7 @@ impl Launcher {
         header.set_hexpand(true);
 
         let search = Entry::builder()
-            .placeholder_text("Search apps, files, math, or tr translate…")
+            .placeholder_text("Search apps, files, calc, currency, or define…")
             .css_classes(["hark-search"])
             .hexpand(true)
             .build();
@@ -432,7 +432,7 @@ impl Launcher {
         let footer_sep = gtk::Separator::new(Orientation::Horizontal);
         footer_sep.add_css_class("hark-sep");
 
-        // Slim footer: Settings (left) · primary Enter (center) · Actions (right)
+        // Raycast/Tinycast footer: Settings (quiet left) · Primary + Actions (right).
         let footer = GtkBox::new(Orientation::Horizontal, 0);
         footer.add_css_class("hark-footer");
         footer.set_hexpand(true);
@@ -441,12 +441,12 @@ impl Launcher {
         settings_chip.set_halign(gtk::Align::Start);
         settings_chip.set_valign(gtk::Align::Center);
 
-        let left_div = footer_divider();
+        let spacer = GtkBox::new(Orientation::Horizontal, 0);
+        spacer.set_hexpand(true);
 
-        let primary = GtkBox::new(Orientation::Horizontal, 8);
+        let primary = GtkBox::new(Orientation::Horizontal, 6);
         primary.add_css_class("hark-footer-primary");
-        primary.set_halign(gtk::Align::Start);
-        primary.set_hexpand(true);
+        primary.set_halign(gtk::Align::End);
         primary.set_valign(gtk::Align::Center);
 
         let footer_action = FooterPrimary::new();
@@ -457,6 +457,8 @@ impl Launcher {
         primary.append(&footer_action.value_chip);
         primary.append(&footer_action.formula_chip);
 
+        let right_div = footer_divider();
+
         let actions_chip = action_chip_button("Actions", "Ctrl K");
         actions_chip.set_halign(gtk::Align::End);
         actions_chip.set_valign(gtk::Align::Center);
@@ -465,8 +467,9 @@ impl Launcher {
         let action_panel = ActionPanel::new(&actions_chip);
 
         footer.append(&settings_chip);
-        footer.append(&left_div);
+        footer.append(&spacer);
         footer.append(&primary);
+        footer.append(&right_div);
         footer.append(&actions_chip);
 
         search_view.append(&header);

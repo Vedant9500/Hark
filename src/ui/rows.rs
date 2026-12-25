@@ -420,7 +420,7 @@ impl PooledRow {
         row.set_hexpand(true);
 
         // ── standard row ──────────────────────────────────────────────
-        let std_root = GtkBox::new(Orientation::Horizontal, 10);
+        let std_root = GtkBox::new(Orientation::Horizontal, 12);
         std_root.add_css_class("hark-row-inner");
         std_root.set_margin_start(2);
         std_root.set_margin_end(2);
@@ -428,13 +428,11 @@ impl PooledRow {
 
         let icon = Image::from_icon_name("text-x-generic");
         icon.add_css_class("hark-row-icon");
-        icon.set_pixel_size(26);
+        icon.set_pixel_size(28);
         icon.set_valign(gtk::Align::Center);
 
-        // Title/subtitle gap: keep 3px (rows already read fine) — cap-crown
-        // clipping is handled in CSS (scaled min-height + headroom padding),
-        // not by widening every row.
-        let text = GtkBox::new(Orientation::Vertical, 3);
+        // Tight optical rhythm matching Raycast / Tinycast.
+        let text = GtkBox::new(Orientation::Vertical, 2);
         text.set_hexpand(true);
         text.set_valign(gtk::Align::Center);
 

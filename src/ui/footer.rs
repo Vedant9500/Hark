@@ -84,10 +84,11 @@ pub(crate) fn keycaps(keys: &str) -> GtkBox {
     box_
 }
 
-pub(crate) fn footer_divider() -> Label {
-    let l = Label::new(Some("│"));
-    l.add_css_class("hark-footer-div");
-    l
+pub(crate) fn footer_divider() -> gtk::Separator {
+    let s = gtk::Separator::new(Orientation::Vertical);
+    s.add_css_class("hark-footer-div");
+    s.set_valign(gtk::Align::Center);
+    s
 }
 
 pub(crate) fn action_chip(label: &str, keys: &str) -> GtkBox {
