@@ -17,7 +17,7 @@ use crate::theme::ThemeManager;
 use action_panel::ActionPanel;
 use dnd::DragSession;
 use footer::{
-    action_chip_button, keycap_label, settings_circle_button, update_footer, FooterPrimary,
+    action_chip_button, enter_keycap, settings_circle_button, update_footer, FooterPrimary,
 };
 use gio::prelude::*;
 use gio::Cancellable;
@@ -451,7 +451,7 @@ impl Launcher {
         settings_chip.set_margin_start(14);
         settings_chip.set_margin_bottom(12);
 
-        let footer_pill = GtkBox::new(Orientation::Horizontal, 6);
+        let footer_pill = GtkBox::new(Orientation::Horizontal, 8);
         footer_pill.add_css_class("hark-footer-pill");
         footer_pill.set_halign(gtk::Align::End);
         footer_pill.set_valign(gtk::Align::End);
@@ -465,7 +465,7 @@ impl Launcher {
 
         let footer_action = FooterPrimary::new();
 
-        let enter_key = keycap_label("↵");
+        let enter_key = enter_keycap();
         primary.append(&footer_action.action);
         primary.append(&enter_key);
         primary.append(&footer_action.value_chip);

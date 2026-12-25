@@ -955,11 +955,11 @@ window.hark-window .hark-footer-pill {{
   {pill_shadow}
   border-radius: 999px;
   min-height: 36px;
-  padding: 0 6px 0 14px;
+  padding: 0 9px 0 15px;
 }}
 
 window.hark-window .hark-footer-primary {{
-  padding: 0 4px 0 0;
+  padding: 0;
 }}
 
 window.hark-window .hark-footer-action {{
@@ -967,10 +967,12 @@ window.hark-window .hark-footer-action {{
   font-size: 12.5px;
   font-weight: 600;
   opacity: 0.98;
+  min-height: 20px;
+  padding: 0;
 }}
 
 window.hark-window .hark-footer-actions {{
-  padding: 4px 8px;
+  padding: 2px 6px;
   border-radius: 999px;
 }}
 
@@ -979,11 +981,21 @@ window.hark-window .hark-footer-pill .hark-keycap {{
   color: {secondary_ink};
   border: 1px solid {pill_keycap_border};
   border-radius: 6px;
-  padding: 1px 6px;
+  padding: 0 6px;
   font-size: 10.5px;
   font-weight: 500;
-  min-width: 19px;
-  min-height: 19px;
+  min-width: 20px;
+  min-height: 20px;
+}}
+
+window.hark-window .hark-footer-pill .hark-keycap-icon {{
+  padding: 0;
+  min-width: 22px;
+  min-height: 20px;
+}}
+
+window.hark-window .hark-keycap-glyph {{
+  color: {secondary_ink};
 }}
 
 window.hark-window .hark-keycap {{
@@ -1020,6 +1032,8 @@ window.hark-window .hark-action-label {{
   color: {secondary_ink};
   font-size: 12.5px;
   font-weight: 500;
+  min-height: 20px;
+  padding: 0;
 }}
 
 /* --- Action panel (Ctrl+K) / Open With --- */
