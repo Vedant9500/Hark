@@ -1,14 +1,64 @@
 //! Small blocking HTTP helpers for provider worker threads (FX, translate).
 //! Keeps curl process spawns off the battery path.
 
-use std::io::Read;
-use std::sync::OnceLock;
-use std::time::Duration;
+use std::collections::HashMap;
+use std::io::{self, Read};
+use std::net::{SocketAddr, ToSocketAddrs};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
-const CONNECT: Duration = Duration::from_secs(2);
-/// Per-request wall time. Translate races two backends under ~3s; FX rates also
-/// fit. Too tight (1–2s) caused free Google TLS reads to fail while curl was fine.
-const TOTAL: Duration = Duration::from_secs(4);
+const CONNECT: Duration = Duration::from_millis(1500);
+/// Per-request wall time for UI-facing fetches (define / translate).
+/// Keeping this tight avoids freezing on "Defining…" for 8–10 s when a host
+/// stalls; normal Wikipedia/FX responses land in 180–500 ms.
+const TOTAL: Duration = Duration::from_secs(3);
+const DNS_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
+
+/// Caching, IPv4-preferring DNS resolver for `ureq`.
+///
+/// glibc dual-stack lookups can stall for the full 5 s `RES_TIMEOUT` on
+/// flaky IPv6 nameserver hops; sorting IPv4 addresses first (while keeping
+/// IPv6 as fallback) and caching resolved addrs for 5 minutes avoids paying
+/// that stall on every lookup.
+struct CachingIpv4FirstResolver {
+    cache: Mutex<HashMap<String, (Instant, Vec<SocketAddr>)>>,
+}
+
+impl CachingIpv4FirstResolver {
+    fn new() -> Self {
+        Self {
+            cache: Mutex::new(HashMap::new()),
+        }
+    }
+}
+
+impl ureq::Resolver for CachingIpv4FirstResolver {
+    fn resolve(&self, netloc: &str) -> io::Result<Vec<SocketAddr>> {
+        {
+            let g = self.cache.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some((at, addrs)) = g.get(netloc) {
+                if at.elapsed() < DNS_CACHE_TTL && !addrs.is_empty() {
+                    return Ok(addrs.clone());
+                }
+            }
+        }
+        let mut addrs: Vec<SocketAddr> = netloc.to_socket_addrs()?.collect();
+        // IPv4 first, preserving relative order within each family.
+        addrs.sort_by_key(|a| if a.is_ipv4() { 0u8 } else { 1u8 });
+        if !addrs.is_empty() {
+            let mut g = self.cache.lock().unwrap_or_else(|p| p.into_inner());
+            if g.len() >= 64 {
+                g.retain(|_, (at, _)| at.elapsed() < DNS_CACHE_TTL);
+            }
+            g.insert(netloc.to_string(), (Instant::now(), addrs.clone()));
+        }
+        Ok(addrs)
+    }
+}
+
+fn shared_resolver() -> CachingIpv4FirstResolver {
+    CachingIpv4FirstResolver::new()
+}
 
 /// Real version + contact URL: Wikimedia's User-Agent policy throttles or
 /// blocks generic agents without contact info.
@@ -32,6 +82,7 @@ fn agent() -> &'static ureq::Agent {
             .timeout_connect(CONNECT)
             .timeout(TOTAL)
             .user_agent(USER_AGENT)
+            .resolver(shared_resolver())
             .try_proxy_from_env(false)
             .build()
     })
@@ -65,12 +116,27 @@ fn call_get_with_retry(
 ) -> Result<ureq::Response, String> {
     match make() {
         Ok(resp) => Ok(resp),
-        Err(e) if matches!(*e, ureq::Error::Transport(_)) => {
-            std::thread::sleep(Duration::from_millis(200));
+        Err(e) if is_retryable_transport(&e) => {
+            std::thread::sleep(Duration::from_millis(120));
             make().map_err(|e| short_err(*e))
         }
         Err(e) => Err(short_err(*e)),
     }
+}
+
+/// Only retry transient connection resets — never double-wait on DNS failures
+/// or request timeouts (which would turn a 3 s timeout into 6+ s of spinner).
+fn is_retryable_transport(e: &ureq::Error) -> bool {
+    let ureq::Error::Transport(t) = e else {
+        return false;
+    };
+    let low = t.to_string().to_ascii_lowercase();
+    !low.contains("timed out")
+        && !low.contains("timeout")
+        && !low.contains("dns")
+        && !low.contains("resolve")
+        && !low.contains("connection refused")
+        && !low.contains("network is unreachable")
 }
 
 /// GET body as bytes (status must be 2xx; ureq maps non-2xx to Err).
@@ -89,6 +155,7 @@ fn background_agent() -> &'static ureq::Agent {
             .timeout_connect(Duration::from_secs(15))
             .timeout(Duration::from_secs(30))
             .user_agent(USER_AGENT)
+            .resolver(shared_resolver())
             .try_proxy_from_env(false)
             .build()
     })

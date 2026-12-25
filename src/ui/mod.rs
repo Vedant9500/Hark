@@ -58,7 +58,7 @@ const SEARCH_DEBOUNCE_MS: u64 = 75;
 const TRANSLATE_DEBOUNCE_MS: u64 = 180;
 /// Define queries: longer settle so intermediate `define b/bl/…` prefixes
 /// don't each spawn a network fetch that head-of-line blocks the final term.
-const DEFINE_DEBOUNCE_MS: u64 = 200;
+const DEFINE_DEBOUNCE_MS: u64 = 110;
 /// Delay before showing `No results` when stale results exist — keeps the
 /// old list visible during rapid typing instead of flashing empty.
 const EMPTY_STALE_DELAY_MS: u64 = 140;

@@ -715,6 +715,7 @@ fn fetch_definition(term: &str) -> Result<Lookup, MissKind> {
 }
 
 /// Result of resolving a term against Wikipedia's title search.
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Resolved {
     /// Use this article. `via_disambig` names the disambiguation page it
@@ -727,11 +728,37 @@ enum Resolved {
     Ambiguous(String),
 }
 
-/// Resolve the term, then fetch either the article summary or the
-/// disambiguation page's meanings ("did you mean").
+/// Single-request Wikipedia lookup (title resolution + extract + image +
+/// description + URL + disambiguation check in ONE HTTPS round trip).
+/// Falls back to `wikipedia_summary` only if the winning page lacked an
+/// inline extract, and fetches wikitext only when genuinely ambiguous.
 fn wikipedia_lookup(term: &str) -> Result<Lookup, MissKind> {
-    match wikipedia_resolve_title(term)? {
-        Resolved::Article {
+    let bytes = crate::providers::http::get_bytes_query(
+        "https://en.wikipedia.org/w/api.php",
+        &[
+            ("action", "query"),
+            ("format", "json"),
+            ("formatversion", "2"),
+            ("generator", "prefixsearch"),
+            ("gpssearch", term),
+            ("gpsnamespace", "0"),
+            ("gpslimit", WIKI_CANDIDATES),
+            ("redirects", "1"),
+            ("prop", "extracts|pageimages|description|info|pageprops"),
+            ("exintro", "1"),
+            ("explaintext", "1"),
+            ("exsentences", "4"),
+            ("exlimit", WIKI_CANDIDATES),
+            ("inprop", "url"),
+            ("pithumbsize", "330"),
+            ("ppprop", "disambiguation"),
+        ],
+    )
+    .map_err(|e| classify_http_err(&e))?;
+    let list_all = term.to_ascii_lowercase().ends_with(DISAMBIG_SUFFIX);
+    match parse_wikipedia_combined(&bytes, list_all)? {
+        CombinedOutcome::Hit(hit) => Ok(Lookup::Hit(hit)),
+        CombinedOutcome::NeedSummary {
             title,
             via_disambig,
         } => {
@@ -739,7 +766,7 @@ fn wikipedia_lookup(term: &str) -> Result<Lookup, MissKind> {
             hit.disambig = via_disambig;
             Ok(Lookup::Hit(hit))
         }
-        Resolved::Ambiguous(page) => {
+        CombinedOutcome::Ambiguous(page) => {
             let candidates = wikipedia_disambig_candidates(&page)?;
             if candidates.is_empty() {
                 return Err(MissKind::NotFound);
@@ -747,6 +774,92 @@ fn wikipedia_lookup(term: &str) -> Result<Lookup, MissKind> {
             Ok(Lookup::Ambiguous { page, candidates })
         }
     }
+}
+
+enum CombinedOutcome {
+    Hit(DefineHit),
+    NeedSummary {
+        title: String,
+        via_disambig: Option<String>,
+    },
+    Ambiguous(String),
+}
+
+fn parse_wikipedia_combined(bytes: &[u8], list_all: bool) -> Result<CombinedOutcome, MissKind> {
+    let v: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| MissKind::NotFound)?;
+    let mut pages: Vec<&serde_json::Value> = v
+        .get("query")
+        .and_then(|q| q.get("pages"))
+        .and_then(|p| p.as_array())
+        .ok_or(MissKind::NotFound)?
+        .iter()
+        .collect();
+    pages.sort_by_key(|p| p.get("index").and_then(|i| i.as_u64()).unwrap_or(u64::MAX));
+    let top = *pages.first().ok_or(MissKind::NotFound)?;
+    let top_title = page_title(top).ok_or(MissKind::NotFound)?;
+
+    let (chosen, via_disambig) = if !is_disambiguation(top) {
+        (top, None)
+    } else if list_all {
+        return Ok(CombinedOutcome::Ambiguous(top_title.to_string()));
+    } else {
+        let qualified = format!("{} (", top_title.to_lowercase());
+        match pages
+            .iter()
+            .skip(1)
+            .find(|p| {
+                !is_disambiguation(p)
+                    && page_title(p).is_some_and(|t| t.to_lowercase().starts_with(&qualified))
+            })
+            .copied()
+        {
+            Some(p) => (p, Some(top_title.to_string())),
+            None => return Ok(CombinedOutcome::Ambiguous(top_title.to_string())),
+        }
+    };
+
+    let title = page_title(chosen).ok_or(MissKind::NotFound)?;
+    let extract = chosen
+        .get("extract")
+        .and_then(|e| e.as_str())
+        .map(str::trim)
+        .filter(|e| !e.is_empty());
+    let Some(extract) = extract else {
+        return Ok(CombinedOutcome::NeedSummary {
+            title: title.to_string(),
+            via_disambig,
+        });
+    };
+    let image_url = chosen
+        .get("thumbnail")
+        .and_then(|t| t.get("source"))
+        .and_then(|s| s.as_str())
+        .filter(|u| is_allowed_image_url(u))
+        .map(|s| s.to_string());
+    let page_url = chosen
+        .get("fullurl")
+        .or_else(|| chosen.get("canonicalurl"))
+        .and_then(|p| p.as_str())
+        .filter(|u| {
+            u.starts_with("https://en.wikipedia.org/wiki/")
+                || u.starts_with("http://en.wikipedia.org/wiki/")
+        })
+        .map(|s| s.to_string());
+    let description = chosen
+        .get("description")
+        .and_then(|d| d.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    Ok(CombinedOutcome::Hit(DefineHit {
+        title: title.to_string(),
+        extract: extract.to_string(),
+        source: "Wikipedia".into(),
+        image_url,
+        page_url,
+        description,
+        disambig: via_disambig,
+    }))
 }
 
 /// Fetch the REST summary for an exact (already resolved) title.
@@ -769,6 +882,7 @@ fn wikipedia_summary(title: &str) -> Result<DefineHit, MissKind> {
 /// case-insensitive, redirect-aware (`cpu` → Central processing unit),
 /// typo-tolerant (`linux sebastian` → Linus Sebastian) and ranked. Only
 /// rank + disambiguation flags are requested, keeping the reply tiny.
+#[cfg(test)]
 fn wikipedia_resolve_title(term: &str) -> Result<Resolved, MissKind> {
     let bytes = crate::providers::http::get_bytes_query(
         "https://en.wikipedia.org/w/api.php",
@@ -957,6 +1071,7 @@ fn is_allowed_image_url(url: &str) -> bool {
 /// lower-ranked titles (`LTT` → `LTT 1445`) are never substituted: the
 /// term is `Ambiguous` and its meanings are listed instead. `list_all`
 /// (term ends in `(disambiguation)`) always lists.
+#[cfg(test)]
 fn parse_wikipedia_search(bytes: &[u8], list_all: bool) -> Result<Resolved, ()> {
     let v: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| ())?;
     let mut pages: Vec<&serde_json::Value> = v
@@ -1152,9 +1267,11 @@ impl CacheEntry {
 fn cache_dir() -> PathBuf {
     // No `/tmp` fallback: a world-writable directory lets any local user
     // plant entries that are later copied to the clipboard.
+    // `dirs::cache_dir()` already ends in `.cache` (e.g. `~/.cache`), so do
+    // NOT append `.cache` again — that wrote to `~/.cache/.cache/hark/define`.
     dirs::cache_dir()
-        .or_else(dirs::home_dir)
-        .map(|d| d.join(".cache/hark/define"))
+        .map(|d| d.join("hark/define"))
+        .or_else(|| dirs::home_dir().map(|h| h.join(".cache/hark/define")))
         .unwrap_or_default()
 }
 
@@ -2072,6 +2189,46 @@ mod tests {
             parse_wikipedia_search(article, true).unwrap(),
             Resolved::Article { .. }
         ));
+    }
+
+    #[test]
+    fn cache_dir_does_not_double_nest_dot_cache() {
+        let p = cache_dir().to_string_lossy().to_string();
+        assert!(
+            !p.contains(".cache/.cache"),
+            "double-nested .cache path: {p}"
+        );
+        assert!(p.ends_with("hark/define"), "unexpected cache dir: {p}");
+    }
+
+    #[test]
+    fn wikipedia_combined_parses_single_call_and_disambig() {
+        let ok = br#"{"query":{"pages":[
+            {"index":2,"title":"Sebastian Lind","extract":"Singer."},
+            {"index":1,"title":"Linus Sebastian","extract":"Canadian YouTuber.","description":"Canadian YouTuber (born 1986)","fullurl":"https://en.wikipedia.org/wiki/Linus_Sebastian","thumbnail":{"source":"https://thumb.wikimedia.org/a.jpg"}}
+        ]}}"#;
+        match parse_wikipedia_combined(ok, false).unwrap() {
+            CombinedOutcome::Hit(h) => {
+                assert_eq!(h.title, "Linus Sebastian");
+                assert_eq!(h.extract, "Canadian YouTuber.");
+                assert_eq!(h.description.as_deref(), Some("Canadian YouTuber (born 1986)"));
+                assert_eq!(h.page_url.as_deref(), Some("https://en.wikipedia.org/wiki/Linus_Sebastian"));
+                assert_eq!(h.image_url.as_deref(), Some("https://thumb.wikimedia.org/a.jpg"));
+            }
+            _ => panic!("expected direct Hit"),
+        }
+
+        let dis = br#"{"query":{"pages":[
+            {"index":1,"title":"Python","pageprops":{"disambiguation":""}},
+            {"index":2,"title":"Python (programming language)","extract":"High-level language."}
+        ]}}"#;
+        match parse_wikipedia_combined(dis, false).unwrap() {
+            CombinedOutcome::Hit(h) => {
+                assert_eq!(h.title, "Python (programming language)");
+                assert_eq!(h.disambig.as_deref(), Some("Python"));
+            }
+            _ => panic!("expected qualified sense Hit"),
+        }
     }
 
     #[test]
