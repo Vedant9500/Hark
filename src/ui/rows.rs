@@ -233,6 +233,7 @@ struct PooledRow {
     // row, no badge, no card chrome. Pending/miss rows stay standard.
     define_root: GtkBox,
     define_title: Label,
+    define_meta: Label,
     define_body: Label,
     showing_define: bool,
     /// Display content of the last `bind` (audit P3 Pass 17): rebinds with
@@ -516,7 +517,7 @@ impl PooledRow {
         // Title↔body gap 10px: wrapped extract lines sat tight under the
         // heading and cap crowns shaved — breathing room lives here only,
         // never in the standard rows above.
-        let define_root = GtkBox::new(Orientation::Vertical, 10);
+        let define_root = GtkBox::new(Orientation::Vertical, 4);
         define_root.add_css_class("hark-define");
         define_root.set_hexpand(true);
         define_root.set_vexpand(false);
@@ -538,7 +539,18 @@ impl PooledRow {
         define_title.set_max_width_chars(84);
         // Wrapped-heading spacing lives here (see define_line_attrs), not in
         // CSS — half-leading also lifts first-line caps clear.
-        define_title.set_attributes(Some(&define_line_attrs(1.35)));
+        define_title.set_attributes(Some(&define_line_attrs(1.3)));
+
+        let define_meta = Label::new(None);
+        define_meta.add_css_class("hark-define-meta");
+        define_meta.set_halign(gtk::Align::Start);
+        define_meta.set_valign(gtk::Align::Start);
+        define_meta.set_xalign(0.0);
+        define_meta.set_wrap(true);
+        define_meta.set_wrap_mode(gtk::pango::WrapMode::Word);
+        define_meta.set_hexpand(true);
+        define_meta.set_max_width_chars(84);
+        define_meta.set_visible(false);
 
         let define_body = Label::new(None);
         define_body.add_css_class("hark-define-body");
@@ -559,6 +571,7 @@ impl PooledRow {
         define_body.set_attributes(Some(&define_line_attrs(1.6)));
 
         define_root.append(&define_title);
+        define_root.append(&define_meta);
         define_root.append(&define_body);
 
         // Default child: standard layout.
@@ -589,6 +602,7 @@ impl PooledRow {
             showing_conv: false,
             define_root,
             define_title,
+            define_meta,
             define_body,
             showing_define: false,
             bound_sig: None,
@@ -655,7 +669,17 @@ impl PooledRow {
         // standard one-liner below.
         if is_define_article(item) {
             self.set_mode_define();
-            self.define_title.set_text(&item.title);
+            let desc =
+                crate::providers::define::lookup_media_by_id(&item.id).and_then(|m| m.description);
+            let (headword, meta) = format_define_header(&item.title, desc.as_deref());
+            self.define_title.set_text(headword);
+            if let Some(m) = meta {
+                self.define_meta.set_text(&m);
+                self.define_meta.set_visible(true);
+            } else {
+                self.define_meta.set_text("");
+                self.define_meta.set_visible(false);
+            }
             self.define_body.set_text(&item.subtitle);
             self.drag.set_path(None);
             self.bound_sig = Some(BoundSig::capture(item, as_card, icon_size, symbolic_icons));
@@ -825,6 +849,26 @@ fn conv_panel_widgets(is_left: bool) -> (GtkBox, Label, Label) {
     col.append(&t);
     col.append(&b);
     (col, t, b)
+}
+
+/// Split `"Rust · Wikipedia"` into a clean headword and optional muted meta
+/// line (combining the short article description when cached in memory).
+pub(crate) fn format_define_header<'a>(
+    title: &'a str,
+    description: Option<&str>,
+) -> (&'a str, Option<String>) {
+    let (headword, source) = match title.split_once(" · ") {
+        Some((h, s)) => (h.trim(), Some(s.trim()).filter(|s| !s.is_empty())),
+        None => (title.trim(), None),
+    };
+    let desc = description.map(str::trim).filter(|d| !d.is_empty());
+    let meta = match (desc, source) {
+        (Some(d), Some(s)) => Some(format!("{d} · {s}")),
+        (Some(d), None) => Some(d.to_string()),
+        (None, Some(s)) => Some(s.to_string()),
+        (None, None) => None,
+    };
+    (headword, meta)
 }
 
 /// Split `"INR · ECB 2026-12-23"` into `("INR", Some("ECB 2026-12-23"))` so the
@@ -1376,5 +1420,19 @@ mod highlight_tests {
         );
         assert!(calc_syntax_markup("a < b & c").contains("&lt;"));
         assert!(calc_syntax_markup("a < b & c").contains("&amp;"));
+    }
+
+    #[test]
+    fn format_define_header_separates_headword_and_meta() {
+        use super::format_define_header;
+        assert_eq!(
+            format_define_header("Rust · Wikipedia", Some("Programming language")),
+            ("Rust", Some("Programming language · Wikipedia".into()))
+        );
+        assert_eq!(
+            format_define_header("Rust · Wikipedia", None),
+            ("Rust", Some("Wikipedia".into()))
+        );
+        assert_eq!(format_define_header("Rust", None), ("Rust", None));
     }
 }
