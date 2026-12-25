@@ -16,11 +16,11 @@ use gtk::{ApplicationWindow, Box as GtkBox};
 
 /// Below this travel a glide is imperceptible — snap instead.
 const RESIZE_MIN_PX: f64 = 2.0;
-/// Compact↔expanded hop duration floor. Width-only hops (preview open/close,
-/// 720↔1001) travel a similar distance and share the same easing budget.
-const RESIZE_MIN_MS: u64 = 160;
+/// Compact↔expanded hop duration floor. Width-only hops (preview open/close)
+/// travel a similar distance and share the same crisp easing budget.
+const RESIZE_MIN_MS: u64 = 130;
 /// Cap for the largest size change.
-const RESIZE_MAX_MS: u64 = 240;
+const RESIZE_MAX_MS: u64 = 200;
 
 fn ease_out_cubic(t: f64) -> f64 {
     1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
@@ -166,7 +166,7 @@ mod tests {
         assert_eq!(resize_duration_ms(1.0, 480.0), 0);
         // Full compact↔expanded hop (110 → 480): near the cap.
         let hop = resize_duration_ms(370.0, 480.0);
-        assert!((220..=240).contains(&hop), "hop {hop}ms");
+        assert!((180..=200).contains(&hop), "hop {hop}ms");
         assert_eq!(resize_duration_ms(10_000.0, 480.0), RESIZE_MAX_MS);
         // Degenerate span must not divide by zero.
         assert_eq!(resize_duration_ms(50.0, 0.0), RESIZE_MAX_MS);

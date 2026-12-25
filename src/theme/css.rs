@@ -675,11 +675,19 @@ window.hark-window .hark-preview-doc-body selection {{
   color: {on_surface};
 }}
 
-window.hark-window .hark-preview-picture {{
+window.hark-window .hark-preview-stage {{
   border-radius: 10px;
   background-color: transparent;
   background-image: none;
   border: 1px solid {card_stroke};
+  box-shadow: none;
+}}
+
+window.hark-window .hark-preview-picture {{
+  border-radius: 10px;
+  background-color: transparent;
+  background-image: none;
+  border: none;
   box-shadow: none;
 }}
 

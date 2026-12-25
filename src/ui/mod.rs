@@ -344,7 +344,7 @@ impl Launcher {
             .vscrollbar_policy(PolicyType::External)
             .min_content_height(260)
             .max_content_height(480)
-            .propagate_natural_height(true)
+            .propagate_natural_height(false)
             .hexpand(true)
             .vexpand(true)
             .build();
@@ -580,9 +580,9 @@ impl Launcher {
         // from live compact/query state — not the mid-tween request — so a
         // width hop mid-expand can't freeze the height halfway. App-side
         // (compositor anims are no_anim): window+shell step together.
-        // Preview open/close snaps cleanly to the two locked widths (720 ↔
-        // 1061) instead of burning 16 software-Cairo full-buffer reallocations
-        // per frame, keeping preview switching instant like QuickLook.
+        // Preview open/close smoothly glides between the two locked widths
+        // (720 ↔ 1101 at fixed 480h). Now that preview children cannot
+        // propagate oversized natural dimensions, the glide stays crisp.
         {
             let window_c = window.clone();
             let shell_c = shell.clone();
@@ -600,7 +600,7 @@ impl Launcher {
                 } else {
                     EXPANDED_WINDOW_HEIGHT
                 };
-                size_anim_c.snap(&window_c, &shell_c, w, h);
+                size_anim_c.glide(&window_c, &shell_c, w, h);
             });
         }
         let in_settings = Rc::new(Cell::new(false));

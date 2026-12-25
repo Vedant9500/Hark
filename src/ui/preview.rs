@@ -6,8 +6,8 @@ use gtk::gdk_pixbuf::Pixbuf;
 use gtk::glib;
 use gtk::prelude::*;
 use gtk::{
-    Align, Box as GtkBox, ContentFit, Image, Label, Orientation, Picture, ScrolledWindow,
-    Separator, Stack,
+    Align, Box as GtkBox, ContentFit, Image, Label, Orientation, Picture, PolicyType,
+    ScrolledWindow, Separator, Stack,
 };
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::prelude::Accessor;
@@ -36,9 +36,9 @@ const MAX_CODE_LINES: usize = 5000;
 const DISPLAY_MAX_LINES: usize = 500;
 /// Preview panel width (balanced split inside 480px tall panel).
 pub const PREVIEW_WIDTH: i32 = 380;
-/// Image stage inside the panel (16:10 compact stage so Information fits inside 480px).
+/// Image stage inside the panel (fits cleanly above Information inside 480px).
 const IMAGE_FRAME_WIDTH: i32 = PREVIEW_WIDTH - 36;
-const IMAGE_FRAME_HEIGHT: i32 = 196;
+const IMAGE_FRAME_HEIGHT: i32 = 224;
 /// Decode target (≈2× frame for HiDPI). Keeps textures small.
 const DECODE_MAX_PX: i32 = IMAGE_FRAME_WIDTH * 2;
 /// Minimum cached-thumb width served directly. FreeDesktop `large` thumbs are
@@ -308,11 +308,29 @@ impl PreviewPanel {
         picture.set_content_fit(ContentFit::ScaleDown);
         picture.set_can_shrink(true);
         picture.set_hexpand(true);
-        picture.set_vexpand(false);
+        picture.set_vexpand(true);
         picture.set_halign(Align::Fill);
-        picture.set_valign(Align::Center);
-        picture.set_size_request(-1, IMAGE_FRAME_HEIGHT);
+        picture.set_valign(Align::Fill);
         picture.set_overflow(gtk::Overflow::Hidden);
+
+        // Hard size-propagation barrier: GTK4 Picture still reports its full
+        // decoded texture size as natural size, which blows the whole window
+        // up to 900+ px tall/wide on 4K images and portrait PDFs (pushing the
+        // bottom pill off-screen). Wrapping it in a non-propagating
+        // ScrolledWindow locks the stage strictly to 344×224 regardless of
+        // source dimensions.
+        let picture_frame = ScrolledWindow::builder()
+            .hscrollbar_policy(PolicyType::Never)
+            .vscrollbar_policy(PolicyType::Never)
+            .propagate_natural_width(false)
+            .propagate_natural_height(false)
+            .hexpand(true)
+            .vexpand(false)
+            .build();
+        picture_frame.add_css_class("hark-preview-stage");
+        picture_frame.set_size_request(IMAGE_FRAME_WIDTH, IMAGE_FRAME_HEIGHT);
+        picture_frame.set_overflow(gtk::Overflow::Hidden);
+        picture_frame.set_child(Some(&picture));
 
         let image_title = Label::new(None);
         image_title.add_css_class("hark-preview-title");
@@ -371,7 +389,7 @@ impl PreviewPanel {
         let image_spacer = GtkBox::new(Orientation::Vertical, 0);
         image_spacer.set_vexpand(true);
 
-        image_view.append(&picture);
+        image_view.append(&picture_frame);
         image_view.append(&image_spacer);
         image_view.append(&meta_block);
         stack.add_named(&image_view, Some("image"));
