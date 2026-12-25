@@ -394,7 +394,7 @@ pub struct UiThemeConfig {
     /// Prefer symbolic icons when the theme provides them.
     #[serde(default)]
     pub symbolic_icons: bool,
-    /// Shell corner radius in px (8–24, default 16).
+    /// Shell corner radius in px (8–28, default 22).
     #[serde(default = "default_radius")]
     pub radius: u32,
     /// Compact = search+footer until typing; Expanded = always show results body.
@@ -419,10 +419,10 @@ fn default_font_scale() -> f32 {
     1.0
 }
 fn default_icon_size() -> u32 {
-    26
+    24
 }
 fn default_radius() -> u32 {
-    16
+    22
 }
 
 impl Default for UiThemeConfig {
@@ -453,7 +453,7 @@ impl UiThemeConfig {
         };
         self.font_scale = self.font_scale.clamp(0.85, 1.30);
         self.icon_size = self.icon_size.clamp(18, 36);
-        self.radius = self.radius.clamp(8, 24);
+        self.radius = self.radius.clamp(8, 28);
         if let Some(a) = self.accent.take() {
             let t = a.trim();
             if t.is_empty() {

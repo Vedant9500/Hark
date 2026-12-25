@@ -51,18 +51,34 @@ pub(crate) fn update_footer(
         },
         Some(i) if matches!(i.action, Action::SetQuery(_)) => "Use Scope",
         Some(i) => match i.kind {
-            ResultKind::Calc | ResultKind::Conversion => "Copy Result",
+            ResultKind::Calc | ResultKind::Conversion => "Copy Answer",
             ResultKind::Define => "Copy Definition",
-            ResultKind::Command => "Open",
+            ResultKind::Command => "Run Command",
             ResultKind::Web => "Search Web",
-            // Files / folders / apps are also draggable (drag path out of the row).
-            ResultKind::Folder | ResultKind::File | ResultKind::App => "Open · Drag",
+            ResultKind::App => "Open Application",
+            ResultKind::Folder => "Open Folder",
+            ResultKind::File => "Open File",
         },
-        None => "Open",
+        None => "Open Application",
     };
     footer.action.set_text(label);
     footer.value_chip.set_visible(is_calc);
     footer.formula_chip.set_visible(is_calc);
+}
+
+pub(crate) fn settings_circle_button() -> Button {
+    let icon = gtk::Image::from_icon_name("open-menu-symbolic");
+    icon.set_pixel_size(14);
+    icon.add_css_class("hark-menu-circle-icon");
+
+    let btn = Button::new();
+    btn.add_css_class("hark-menu-circle");
+    btn.set_has_frame(false);
+    btn.set_child(Some(&icon));
+    btn.set_tooltip_text(Some("Settings (Ctrl ,)"));
+    btn.set_halign(gtk::Align::Start);
+    btn.set_valign(gtk::Align::Center);
+    btn
 }
 
 pub(crate) fn keycap_label(text: &str) -> Label {
@@ -73,7 +89,7 @@ pub(crate) fn keycap_label(text: &str) -> Label {
 
 /// Render a shortcut as one or more keycaps (e.g. "Ctrl B" → [Ctrl] [B]).
 pub(crate) fn keycaps(keys: &str) -> GtkBox {
-    let box_ = GtkBox::new(Orientation::Horizontal, 3);
+    let box_ = GtkBox::new(Orientation::Horizontal, 4);
     box_.set_valign(gtk::Align::Center);
     for part in keys.split_whitespace() {
         if part.is_empty() {

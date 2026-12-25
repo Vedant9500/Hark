@@ -16,7 +16,10 @@ use crate::providers::{
 use crate::theme::ThemeManager;
 use action_panel::ActionPanel;
 use dnd::DragSession;
-use footer::{action_chip_button, footer_divider, keycap_label, update_footer, FooterPrimary};
+use footer::{
+    action_chip_button, footer_divider, keycap_label, settings_circle_button, update_footer,
+    FooterPrimary,
+};
 use gio::prelude::*;
 use gio::Cancellable;
 use gtk::gdk::Key;
@@ -378,7 +381,7 @@ impl Launcher {
 
         {
             scroll.vadjustment().connect_value_changed(move |adj| {
-                const FADE_PX: f64 = 16.0;
+                const FADE_PX: f64 = 24.0;
                 let value = adj.value();
                 let max = (adj.upper() - adj.page_size()).max(0.0);
                 let (top, bottom) = if max <= 1.0 {
@@ -432,17 +435,20 @@ impl Launcher {
         let footer_sep = gtk::Separator::new(Orientation::Horizontal);
         footer_sep.add_css_class("hark-sep");
 
-        // Raycast/Tinycast footer: Settings (quiet left) · Primary + Actions (right).
+        // Tinycast floating footer: circular menu button (left) · floating capsule pill (right).
         let footer = GtkBox::new(Orientation::Horizontal, 0);
         footer.add_css_class("hark-footer");
         footer.set_hexpand(true);
 
-        let settings_chip = action_chip_button("Settings", "Ctrl ,");
-        settings_chip.set_halign(gtk::Align::Start);
-        settings_chip.set_valign(gtk::Align::Center);
+        let settings_chip = settings_circle_button();
 
         let spacer = GtkBox::new(Orientation::Horizontal, 0);
         spacer.set_hexpand(true);
+
+        let footer_pill = GtkBox::new(Orientation::Horizontal, 2);
+        footer_pill.add_css_class("hark-footer-pill");
+        footer_pill.set_halign(gtk::Align::End);
+        footer_pill.set_valign(gtk::Align::Center);
 
         let primary = GtkBox::new(Orientation::Horizontal, 6);
         primary.add_css_class("hark-footer-primary");
@@ -466,11 +472,13 @@ impl Launcher {
 
         let action_panel = ActionPanel::new(&actions_chip);
 
+        footer_pill.append(&primary);
+        footer_pill.append(&right_div);
+        footer_pill.append(&actions_chip);
+
         footer.append(&settings_chip);
         footer.append(&spacer);
-        footer.append(&primary);
-        footer.append(&right_div);
-        footer.append(&actions_chip);
+        footer.append(&footer_pill);
 
         search_view.append(&header);
         search_view.append(&body_revealer);
@@ -2612,7 +2620,7 @@ fn apply_body_chrome(
     // Compact + idle query → search bar + footer only (no middle body).
     let show_body = !(compact && query_empty);
     let was_shown = body_revealer.reveals_child();
-    footer_sep.set_visible(true);
+    footer_sep.set_visible(false);
     if was_shown != show_body {
         // Animated expand/collapse (SlideDown, 150ms) — no 0ms layout snap.
         body_revealer.set_reveal_child(show_body);

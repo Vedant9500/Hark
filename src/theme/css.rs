@@ -126,9 +126,9 @@ pub fn render_with_opacity(
     } else {
         1.0
     };
-    let radius = ui.radius.clamp(8, 24);
-    // Optical concentricity: R_inner = max(4, R_outer - padding_h)
-    let row_radius = radius.saturating_sub(6).clamp(4, 18);
+    let radius = ui.radius.clamp(8, 28);
+    // Tinycast-style rounded list rows (10px at default 22px shell radius).
+    let row_radius = 10u32.min(radius.saturating_sub(4).max(6));
     let icon_size = ui.icon_size.clamp(18, 36);
 
     let is_light = is_light_theme(&theme.surface_container);
@@ -139,41 +139,74 @@ pub fn render_with_opacity(
     // a sharp square block over the wallpaper (docs/hyprland-layer-corners.md).
     let (border, border_soft, shell_shadow) = if is_light {
         (
-            rgba(&theme.outline_variant, 0.55),
             rgba(&theme.outline_variant, 0.35),
-            "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.75), inset 0 0 0 1px rgba(0, 0, 0, 0.06);",
+            "rgba(0, 0, 0, 0.10)".to_string(),
+            "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.72), inset 0 0 0 1px rgba(0, 0, 0, 0.04);",
         )
     } else {
         (
-            rgba(&theme.outline_variant, 0.45),
-            rgba(&theme.outline_variant, 0.28),
-            "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.14), inset 0 0 0 1px rgba(255, 255, 255, 0.05);",
+            "rgba(255, 255, 255, 0.10)".to_string(),
+            "rgba(255, 255, 255, 0.08)".to_string(),
+            "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.12), inset 0 0 0 1px rgba(255, 255, 255, 0.03);",
         )
     };
     // Selected-row bevel: single-scanline inset top light, zero blur.
     let row_bevel = if is_light {
-        "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.65);"
+        "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.55);"
     } else {
-        "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.08);"
+        "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.07);"
     };
-    let footer_bg = if is_light {
-        "rgba(0, 0, 0, 0.035)"
+    let pill_bg = if is_light {
+        "rgba(255, 255, 255, 0.78)"
     } else {
-        "rgba(0, 0, 0, 0.16)"
+        "rgba(255, 255, 255, 0.075)"
+    };
+    let pill_border = if is_light {
+        "rgba(0, 0, 0, 0.10)"
+    } else {
+        "rgba(255, 255, 255, 0.12)"
+    };
+    let pill_shadow = if is_light {
+        "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.85);"
+    } else {
+        "box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.10);"
     };
     let keycap_bg = if is_light {
-        rgba(&theme.on_surface, 0.07)
+        "rgba(0, 0, 0, 0.06)"
     } else {
-        rgba(&theme.on_surface, 0.09)
+        "rgba(255, 255, 255, 0.08)"
+    };
+    let keycap_border = if is_light {
+        "rgba(0, 0, 0, 0.16)"
+    } else {
+        "rgba(255, 255, 255, 0.18)"
+    };
+    let card_fill = if is_light {
+        "rgba(0, 0, 0, 0.04)"
+    } else {
+        "rgba(255, 255, 255, 0.05)"
+    };
+    let card_stroke = if is_light {
+        "rgba(0, 0, 0, 0.08)"
+    } else {
+        "rgba(255, 255, 255, 0.09)"
+    };
+    let secondary_ink = if is_light {
+        "rgba(0, 0, 0, 0.58)"
+    } else {
+        "rgba(255, 255, 255, 0.58)"
+    };
+    let tertiary_ink = if is_light {
+        "rgba(0, 0, 0, 0.42)"
+    } else {
+        "rgba(255, 255, 255, 0.42)"
     };
 
     let shell_bg = frosted_shell(theme, base, ui.frost);
-    // Transparent twin of shell_bg for the settings scroll-edge fades.
+    // Transparent twin of shell_bg for the scroll-edge fades.
     let shell_bg_clear = rgba(&theme.surface_container, 0.0);
-    // Half-strength head of the fade gradient (user-tuned: full shell tone
-    // read too heavy over rows). Kept whisper-thin so the scroll scrim never
-    // reads as a shadow bar — 0.28 head over 16px.
-    let shell_bg_half = rgba(&theme.surface_container, base * 0.28);
+    // Smooth whisper scrim behind floating header/footer pills.
+    let shell_bg_half = rgba(&theme.surface_container, base * 0.65);
     // Popovers float over results/previews without Hyprland blur — keep them
     // fully opaque. Even 0.94 let result badges ("App"/"Folder") ghost through
     // the menu (no blur to diffuse them, so bleed reads as dirt, not glass).
@@ -181,25 +214,26 @@ pub fn render_with_opacity(
     let popover_bg = rgba(&theme.surface_container_high, 1.0);
     let popover_bg_solid = rgba(&theme.surface_container_high, 1.0);
     let search_bg = rgba(&theme.surface_container_high, (base + 0.05).min(1.0));
-    let hover_bg = rgba(&theme.on_surface, 0.05);
-    let selected_bg = rgba(&primary, 0.16);
-    // Selected row: Raycast/Tinycast quiet translucent pill — crisp without
-    // looking like a heavy solid rectangle over the shell.
-    let row_selected_bg = if is_light {
-        rgba(&theme.on_surface, 0.08)
+    let hover_bg = if is_light {
+        "rgba(0, 0, 0, 0.045)".to_string()
     } else {
-        rgba(&theme.on_surface, 0.10)
+        "rgba(255, 255, 255, 0.05)".to_string()
+    };
+    let selected_bg = rgba(&primary, 0.16);
+    // Selected row: Tinycast alpha-ramp pill (`white @ 0.10` dark, `black @ 0.09` light).
+    let row_selected_bg = if is_light {
+        "rgba(0, 0, 0, 0.09)".to_string()
+    } else {
+        "rgba(255, 255, 255, 0.10)".to_string()
     };
     let row_selected_border = if is_light {
-        rgba(&theme.on_surface, 0.10)
+        "rgba(0, 0, 0, 0.06)".to_string()
     } else {
-        rgba(&theme.on_surface, 0.11)
+        "rgba(255, 255, 255, 0.07)".to_string()
     };
     let hint = &theme.on_surface_variant;
     let empty = &theme.on_surface_variant;
-    let subtitle = &theme.on_surface_variant;
     let on_surface = &theme.on_surface;
-    let conv_badge_bg = rgba(&theme.on_surface, 0.08);
     // Placeholder / leading icon are blended text, not `on_surface_variant`
     // (that hint color renders 1.89:1 on the dark shell — fails WCAG).
     // on_surface @0.55 renders 3.8:1, @0.62 (icon) 4.4:1. Measure contrast on
@@ -210,10 +244,10 @@ pub fn render_with_opacity(
 
     // Scaled type sizes (base @ scale 1.0).
     let fs = |px: f32| -> String { format!("{:.1}px", px * scale) };
-    let search_fs = fs(18.0);
+    let search_fs = fs(19.0);
     let title_fs = fs(14.0);
-    let subtitle_fs = fs(12.0);
-    let badge_fs = fs(11.0);
+    let subtitle_fs = fs(12.5);
+    let badge_fs = fs(12.0);
     let preview_title_fs = fs(13.0);
     let preview_meta_fs = fs(11.0);
     let preview_code_fs = fs(11.0);
@@ -289,9 +323,9 @@ window.hark-window .hark-shell > stack > * {{
   min-height: 0;
 }}
 
-/* --- Header / search (Raycast/Tinycast: flush top, balanced optical rhythm) --- */
+/* --- Header / search (Tinycast: flush top, generous optical alignment) --- */
 window.hark-window .hark-header {{
-  padding: 13px 18px 11px 18px;
+  padding: 14px 18px 8px 18px;
   background-color: transparent;
 }}
 
@@ -302,12 +336,12 @@ window.hark-window .hark-search {{
   border-radius: 0;
   padding: 2px 2px;
   font-size: {search_fs};
-  font-weight: 500;
+  font-weight: 400;
   color: {on_surface};
   caret-color: {primary};
   outline: none;
   box-shadow: none;
-  min-height: 30px;
+  min-height: 32px;
 }}
 
 window.hark-window .hark-search:focus {{
@@ -374,12 +408,12 @@ window.hark-window .hark-shell.hark-anim-out {{
   animation: hark-shell-out 110ms ease-in forwards;
 }}
 
-/* Separators between search / body / footer */
+/* Floating bars, not hard dividers: separation comes from edge dissolve. */
 window.hark-window .hark-sep {{
-  background-color: {border_soft};
-  min-height: 1px;
+  background-color: transparent;
+  min-height: 0;
   margin: 0;
-  opacity: 0.75;
+  opacity: 0;
 }}
 
 /* --- Results body --- */
@@ -470,8 +504,7 @@ window.hark-window .hark-preview-title {{
 
 window.hark-window .hark-preview-sub {{
   font-size: {preview_meta_fs};
-  color: {subtitle};
-  opacity: 0.9;
+  color: {secondary_ink};
 }}
 
 window.hark-window .hark-preview-meta {{
@@ -520,31 +553,36 @@ window.hark-window .hark-define {{
   border: none;
   box-shadow: none;
   border-radius: 0;
-  padding: 10px 14px 12px 14px;
+  padding: 14px 20px 18px 20px;
 }}
 
 window.hark-window .hark-define-title {{
-  font-size: {doc_title_fs};
+  font-size: 22px;
   font-weight: 700;
+  letter-spacing: -0.3px;
   color: {on_surface};
   /* Wrapped heading: NO CSS line-height here — spacing is a Pango
      line-height attr set in rows.rs (define_line_attrs). CSS line-height
-     needs GTK ≥ 4.6 and would stack on top of the attr where both apply.
-     Padding opens the title↔body gap (box spacing 10px stacks on top) and
-     keeps first-line caps inside the allocation. No height cap — label
-     requests full wrapped height. */
-  padding-top: 5px;
+     needs GTK ≥ 4.6 and would stack on top of the attr where both apply. */
+  padding-top: 4px;
+  padding-bottom: 2px;
+}}
+
+window.hark-window .hark-define-meta {{
+  font-size: 12.5px;
+  font-weight: 500;
+  color: {secondary_ink};
   padding-bottom: 6px;
 }}
 
 window.hark-window .hark-define-body {{
   font-size: {doc_body_fs};
   color: {on_surface};
-  opacity: 0.92;
+  opacity: 0.90;
   /* Wrapped extract: NO CSS line-height here either (see above) — the 1.6
      Pango attr in rows.rs opens the inter-line gap + half-leading so cap
      crowns/descenders clear on every GTK version. */
-  padding-top: 4px;
+  padding-top: 2px;
   padding-bottom: 2px;
 }}
 
@@ -618,6 +656,19 @@ window.hark-window .hark-results {{
   padding: 0;
 }}
 
+/* Section headers (Tinycast SectionHeader): quiet grouping labels */
+window.hark-window .hark-section-header {{
+  color: {secondary_ink};
+  font-size: 12px;
+  font-weight: 500;
+  padding: 12px 18px 4px 18px;
+  background-color: transparent;
+}}
+
+window.hark-window .hark-section-header.hark-section-first {{
+  padding-top: 4px;
+}}
+
 window.hark-window .hark-results > row {{
   background-color: transparent;
   background-image: none;
@@ -629,8 +680,8 @@ window.hark-window .hark-results > row {{
   border-radius: {row_radius}px;
   padding: 0;
   /* Horizontal inset matches header/footer rhythm cleanly. */
-  margin: 1px 8px;
-  min-height: 44px;
+  margin: 1px 10px;
+  min-height: 38px;
 }}
 
 window.hark-window .hark-row-inner {{
@@ -651,59 +702,53 @@ window.hark-window .hark-results > row:selected:hover {{
   outline: none;
 }}
 
-/* Subtitle stays clearly legible and lifts subtly on selection. */
+/* Subtitle & trailing kind label lift subtly on selection. */
 window.hark-window .hark-results > row:selected .hark-subtitle {{
-  opacity: 0.92;
+  color: {secondary_ink};
 }}
 
 window.hark-window .hark-results > row:selected .hark-badge {{
-  opacity: 0.85;
-  color: {on_surface};
+  color: {secondary_ink};
 }}
 
 window.hark-window .hark-title {{
   color: {on_surface};
   font-size: {title_fs};
-  font-weight: 600;
-  /* avoid glyph tops/bottoms being clipped by tight allocation */
+  font-weight: 500;
   min-height: 18px;
-  padding-top: 1px;
-  padding-bottom: 0;
+  padding: 0;
 }}
 
 window.hark-window .hark-subtitle {{
-  color: {subtitle};
+  color: {tertiary_ink};
   font-size: {subtitle_fs};
-  opacity: 0.80;
+  font-weight: 400;
   min-height: 16px;
-  padding-top: 0;
-  padding-bottom: 1px;
+  padding: 0;
 }}
 
+/* Calm Title Case trailing label (Tinycast `rowTrailing`), never uppercase caps. */
 window.hark-window .hark-badge {{
   background-color: transparent;
-  color: {hint};
+  color: {secondary_ink};
   border-radius: 5px;
-  padding: 2px 5px;
+  padding: 0 2px;
   font-size: {badge_fs};
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  opacity: 0.52;
+  font-weight: 400;
+  letter-spacing: 0;
+  opacity: 0.9;
 }}
 
 window.hark-window .hark-badge.calc,
 window.hark-window .hark-badge.file,
 window.hark-window .hark-badge.folder {{
   background-color: transparent;
-  color: {hint};
+  color: {secondary_ink};
 }}
 
-/* --- Raycast-style conversion card: hero of the list, so it wears the
-   same bordered-card language as a selected row (never the faint hover
-   wash). One static gradient + 1px inset glint, zero blur. */
+/* --- Tinycast symmetric lead conversion card --- */
 window.hark-window .hark-results > row.hark-conv-row {{
-  margin: 2px 6px 8px 6px;
+  margin: 2px 10px 6px 10px;
   border-radius: 12px;
   min-height: 0;
   padding: 0;
@@ -712,15 +757,16 @@ window.hark-window .hark-results > row.hark-conv-row {{
 window.hark-window .hark-results > row.hark-conv-row:selected,
 window.hark-window .hark-results > row.hark-conv-row:selected:hover {{
   background-color: transparent;
+  border: 1px solid transparent;
+  box-shadow: none;
 }}
 
 window.hark-window .hark-conv-card {{
-  background-color: {row_selected_bg};
-  background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.05), rgba(0, 0, 0, 0.06));
-  border: 1px solid {border};
+  background-color: {card_fill};
+  border: 1px solid {card_stroke};
   {row_bevel}
   border-radius: 12px;
-  padding: 10px 14px 14px 14px;
+  padding: 20px 16px 18px 16px;
   margin: 0;
   transition: background-color 140ms ease, border-color 140ms ease;
 }}
@@ -734,134 +780,153 @@ window.hark-window .hark-conv-card.hark-conv-swap .hark-conv-arrow {{
 
 window.hark-window .hark-results > row.hark-conv-row:selected .hark-conv-card,
 window.hark-window .hark-results > row.hark-conv-row:hover .hark-conv-card {{
-  background-color: {selected_bg};
-  border-color: {border};
-}}
-
-window.hark-window .hark-conv-header {{
-  color: {hint};
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  opacity: 0.65;
-  margin-bottom: 2px;
+  background-color: {row_selected_bg};
+  border-color: {row_selected_border};
 }}
 
 window.hark-window .hark-conv-panels {{
-  min-height: 72px;
-  padding: 4px 0;
+  min-height: 68px;
+  padding: 2px 0;
 }}
 
 window.hark-window .hark-conv-panel {{
-  padding: 8px 12px;
+  padding: 4px 12px;
   min-width: 120px;
 }}
 
 window.hark-window .hark-conv-arrow {{
-  color: {hint};
-  font-size: 22px;
-  font-weight: 500;
-  opacity: 0.7;
-  padding: 0 10px;
-  min-width: 36px;
+  color: {tertiary_ink};
+  font-size: 18px;
+  font-weight: 600;
+  padding: 0 8px;
+  min-width: 28px;
   transition: color 140ms ease, opacity 140ms ease;
 }}
 
 window.hark-window .hark-results > row.hark-conv-row:selected .hark-conv-arrow,
 window.hark-window .hark-results > row.hark-conv-row:hover .hark-conv-arrow {{
-  color: {primary};
-  opacity: 1.0;
+  color: {secondary_ink};
 }}
 
-/* Answer is the hero: right panel dominates, left expression reads as muted
-   context. Tabular figures stop digit jitter while typing. */
+/* Balanced symmetric columns (Tinycast LeadCardColumn): tabular figures prevent jitter. */
 window.hark-window .hark-conv-title {{
   color: {on_surface};
-  font-weight: 600;
-  letter-spacing: -0.2px;
+  letter-spacing: -0.3px;
   font-feature-settings: "tnum" 1;
 }}
 
 window.hark-window .hark-conv-left .hark-conv-title {{
-  color: {subtitle};
-  font-size: 16px;
+  color: {on_surface};
+  font-size: 21px;
   font-weight: 500;
 }}
 
 window.hark-window .hark-conv-right .hark-conv-title {{
-  font-size: 28px;
-  font-weight: 700;
+  color: {on_surface};
+  font-size: 22px;
+  font-weight: 600;
 }}
 
 window.hark-window .hark-conv-badge {{
-  background-color: {conv_badge_bg};
-  color: {hint};
-  border-radius: 7px;
-  padding: 3px 8px;
+  background-color: {keycap_bg};
+  color: {secondary_ink};
+  border-radius: 6px;
+  padding: 2px 8px;
   font-size: 11px;
   font-weight: 500;
-  opacity: 0.88;
   font-feature-settings: "tnum" 1;
 }}
 
-/* --- Footer (Raycast/Tinycast anchored action bar) --- */
+window.hark-window .hark-conv-freshness {{
+  color: {tertiary_ink};
+  font-size: 10.5px;
+  font-weight: 400;
+  padding-top: 6px;
+}}
+
+/* --- Footer (Tinycast floating circle + floating action pill) --- */
 window.hark-window .hark-footer {{
-  padding: 7px 14px;
-  background-color: {footer_bg};
-  border-bottom-left-radius: {radius}px;
-  border-bottom-right-radius: {radius}px;
-  min-height: 36px;
+  padding: 8px 12px 10px 12px;
+  background-color: transparent;
+  min-height: 44px;
+}}
+
+window.hark-window .hark-menu-circle {{
+  background-color: {pill_bg};
+  border: 1px solid {pill_border};
+  {pill_shadow}
+  border-radius: 999px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  color: {secondary_ink};
+}}
+
+window.hark-window .hark-menu-circle:hover {{
+  background-color: {row_selected_bg};
+  color: {on_surface};
+}}
+
+window.hark-window .hark-menu-circle-icon {{
+  color: {secondary_ink};
+}}
+
+window.hark-window .hark-footer-pill {{
+  background-color: {pill_bg};
+  border: 1px solid {pill_border};
+  {pill_shadow}
+  border-radius: 999px;
+  padding: 3px 5px;
 }}
 
 window.hark-window .hark-footer-primary {{
-  padding: 0 4px 0 0;
+  padding: 2px 6px 2px 10px;
 }}
 
 window.hark-window .hark-footer-action {{
   color: {on_surface};
-  font-size: 12px;
-  font-weight: 600;
-  opacity: 0.88;
+  font-size: 12.5px;
+  font-weight: 500;
+  opacity: 0.94;
 }}
 
 window.hark-window .hark-footer-actions {{
-  padding: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
 }}
 
 window.hark-window .hark-footer-div {{
   background-color: {border_soft};
   min-width: 1px;
-  min-height: 14px;
-  margin: 0 10px;
-  opacity: 0.85;
+  min-height: 16px;
+  margin: 0 4px;
+  opacity: 0.9;
 }}
 
 window.hark-window .hark-keycap {{
-  background-color: {keycap_bg};
-  color: {on_surface};
-  border: 1px solid {border_soft};
-  border-radius: 5px;
-  padding: 2px 5px;
-  font-size: 10px;
-  font-weight: 600;
-  min-width: 16px;
-  opacity: 0.92;
-  letter-spacing: 0.01em;
+  background-color: transparent;
+  color: {secondary_ink};
+  border: 1px solid {keycap_border};
+  border-radius: 6px;
+  padding: 1px 5px;
+  font-size: 10.5px;
+  font-weight: 500;
+  min-width: 18px;
+  min-height: 18px;
 }}
 
 window.hark-window .hark-action-chip {{
   background-color: transparent;
-  border-radius: 6px;
-  padding: 2px 4px;
+  border-radius: 999px;
+  padding: 2px 6px;
 }}
 
 window.hark-window .hark-action-btn {{
   background-color: transparent;
   border: none;
   box-shadow: none;
-  padding: 2px 4px;
-  border-radius: 6px;
+  padding: 3px 8px;
+  border-radius: 999px;
 }}
 
 window.hark-window .hark-action-btn:hover {{
@@ -869,10 +934,9 @@ window.hark-window .hark-action-btn:hover {{
 }}
 
 window.hark-window .hark-action-label {{
-  color: {on_surface};
-  font-size: 12px;
+  color: {secondary_ink};
+  font-size: 12.5px;
   font-weight: 500;
-  opacity: 0.72;
 }}
 
 /* --- Action panel (Ctrl+K) / Open With --- */
@@ -904,11 +968,29 @@ popover.hark-action-panel > contents,
   background-color: {popover_bg};
   background-image: none;
   border: 1px solid {border};
-  border-radius: 12px;
+  border-radius: 16px;
   box-shadow: none;
   padding: 6px;
   margin: 0;
   opacity: 1;
+}}
+
+.hark-action-panel-sep {{
+  background-color: {border_soft};
+  min-height: 1px;
+  margin: 4px 6px;
+  opacity: 0.8;
+}}
+
+.hark-action-panel-keycap {{
+  background-color: {keycap_bg};
+  color: {secondary_ink};
+  border: 1px solid {keycap_border};
+  border-radius: 5px;
+  padding: 1px 5px;
+  font-size: 10.5px;
+  font-weight: 500;
+  min-width: 16px;
 }}
 
 /* Open With sits over previews — denser single fill */
@@ -972,7 +1054,7 @@ popover.hark-action-panel .hark-action-panel-header {{
 button.hark-action-panel-row {{
   background-color: transparent;
   background-image: none;
-  border-radius: 8px;
+  border-radius: 10px;
   margin: 1px 0;
   padding: 2px 4px;
   border: 1px solid transparent;
@@ -1212,12 +1294,12 @@ window.hark-window .hark-settings-page-header {{
    as a shadow bar between search / list / footer. */
 window.hark-window .hark-fade-top {{
   background-image: linear-gradient(to bottom, {shell_bg_half}, {shell_bg_clear});
-  min-height: 16px;
+  min-height: 22px;
 }}
 
 window.hark-window .hark-fade-bottom {{
   background-image: linear-gradient(to top, {shell_bg_half}, {shell_bg_clear});
-  min-height: 16px;
+  min-height: 26px;
 }}
 
 window.hark-window .hark-settings-body {{
@@ -1504,7 +1586,7 @@ mod tests {
         assert!(!placeholder_rule.contains("{hint}"), "{placeholder_rule}");
         // Icons get an explicit color + font-scale-linked size.
         assert!(css.contains("window.hark-window .hark-search image"));
-        assert!(css.contains("min-height: 18.0px"));
+        assert!(css.contains("min-height: 19.0px"));
     }
 
     #[test]
@@ -1604,7 +1686,8 @@ mod tests {
             .next()
             .unwrap();
         assert!(!title_rule.contains("line-height:"), "{title_rule}");
-        assert!(title_rule.contains("padding-bottom: 6px;"), "{title_rule}");
+        assert!(title_rule.contains("padding-top: 4px;"), "{title_rule}");
+        assert!(title_rule.contains("padding-bottom: 2px;"), "{title_rule}");
     }
 
     #[test]
