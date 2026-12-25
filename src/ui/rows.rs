@@ -391,6 +391,7 @@ impl ResultRowPool {
             list.remove(row);
             self.slots[self.attached].drag.set_path(None);
         }
+        list.invalidate_headers();
     }
 
     pub fn clear(&mut self, list: &ListBox) {
@@ -419,8 +420,8 @@ impl PooledRow {
         row.set_vexpand(false);
         row.set_hexpand(true);
 
-        // ── standard row ──────────────────────────────────────────────
-        let std_root = GtkBox::new(Orientation::Horizontal, 12);
+        // ── standard row (Tinycast airy single-line layout) ───────────
+        let std_root = GtkBox::new(Orientation::Horizontal, 10);
         std_root.add_css_class("hark-row-inner");
         std_root.set_margin_start(2);
         std_root.set_margin_end(2);
@@ -428,26 +429,29 @@ impl PooledRow {
 
         let icon = Image::from_icon_name("text-x-generic");
         icon.add_css_class("hark-row-icon");
-        icon.set_pixel_size(28);
+        icon.set_pixel_size(24);
         icon.set_valign(gtk::Align::Center);
 
-        // Tight optical rhythm matching Raycast / Tinycast.
-        let text = GtkBox::new(Orientation::Vertical, 2);
+        let text = GtkBox::new(Orientation::Horizontal, 8);
         text.set_hexpand(true);
+        text.set_halign(gtk::Align::Fill);
         text.set_valign(gtk::Align::Center);
 
         let title = Label::new(None);
         title.add_css_class("hark-title");
         title.set_halign(gtk::Align::Start);
         title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        title.set_max_width_chars(44);
         title.set_xalign(0.0);
         title.set_wrap(false);
         title.set_single_line_mode(true);
 
         let subtitle = Label::new(None);
         subtitle.add_css_class("hark-subtitle");
-        subtitle.set_halign(gtk::Align::Start);
+        subtitle.set_halign(gtk::Align::Fill);
+        subtitle.set_hexpand(true);
         subtitle.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+        subtitle.set_width_chars(0);
         subtitle.set_xalign(0.0);
         subtitle.set_wrap(false);
         subtitle.set_single_line_mode(true);
@@ -683,7 +687,15 @@ impl PooledRow {
                 .set_markup(&highlight_markup(&item.title, matched)),
             None => self.title.set_text(&item.title),
         }
-        self.subtitle.set_text(&item.subtitle);
+        // Keep app rows clean like Tinycast (no noisy .desktop comment walls).
+        let show_sub = !matches!(item.kind, ResultKind::App | ResultKind::Command)
+            && !item.subtitle.trim().is_empty();
+        self.subtitle.set_visible(show_sub);
+        if show_sub {
+            self.subtitle.set_text(&item.subtitle);
+        } else {
+            self.subtitle.set_text("");
+        }
 
         self.badge.set_text(kind_label(item.kind));
         if self.badge_kind != item.kind {
@@ -1013,13 +1025,13 @@ fn kind_key(kind: ResultKind) -> u8 {
 
 fn kind_label(kind: ResultKind) -> &'static str {
     match kind {
-        ResultKind::App => "App",
+        ResultKind::App => "Application",
         ResultKind::File => "File",
         ResultKind::Folder => "Folder",
-        ResultKind::Calc => "Calc",
-        ResultKind::Conversion => "Convert",
+        ResultKind::Calc => "Calculator",
+        ResultKind::Conversion => "Conversion",
         ResultKind::Command => "Command",
-        ResultKind::Web => "Web",
+        ResultKind::Web => "Search",
         ResultKind::Define => "Define",
     }
 }

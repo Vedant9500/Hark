@@ -521,6 +521,44 @@ impl Launcher {
         window.set_child(Some(&frame));
 
         let results: Rc<RefCell<Vec<SearchResult>>> = Rc::new(RefCell::new(Vec::new()));
+        // Tinycast-style section headers attached via ListBox::set_header_func
+        // so row.index() stays 1:1 with `results` indices.
+        {
+            let results = results.clone();
+            list.set_header_func(move |row, before| {
+                let Ok(rs) = results.try_borrow() else {
+                    row.set_header(Option::<&gtk::Widget>::None);
+                    return;
+                };
+                let idx = row.index();
+                if idx < 0 || idx as usize >= rs.len() {
+                    row.set_header(Option::<&gtk::Widget>::None);
+                    return;
+                }
+                let conv = is_conv_set(&rs);
+                let title = section_title_for(&rs[idx as usize], idx as usize, conv);
+                let prev_title = before.and_then(|b| {
+                    let bi = b.index();
+                    if bi >= 0 && (bi as usize) < rs.len() {
+                        Some(section_title_for(&rs[bi as usize], bi as usize, conv))
+                    } else {
+                        None
+                    }
+                });
+                if prev_title == Some(title) {
+                    row.set_header(Option::<&gtk::Widget>::None);
+                    return;
+                }
+                let header = Label::new(Some(title));
+                header.add_css_class("hark-section-header");
+                if before.is_none() {
+                    header.add_css_class("hark-section-first");
+                }
+                header.set_halign(gtk::Align::Start);
+                header.set_xalign(0.0);
+                row.set_header(Some(&header));
+            });
+        }
         let selected: Rc<Cell<usize>> = Rc::new(Cell::new(0));
         let suppress_select: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         // Last arrow-key direction (+1 down / -1 up) for scroll lookahead.
@@ -2752,6 +2790,24 @@ fn chain_is_conversion(q: &str) -> bool {
 // fixing the "list doesn't match next card" confusion.
 
 /// A pure multi-target conversion prediction set (the picker surface).
+fn section_title_for(item: &SearchResult, idx: usize, is_conv: bool) -> &'static str {
+    if is_conv {
+        return if idx == 0 {
+            "Calculator"
+        } else {
+            "Other Conversions"
+        };
+    }
+    match item.kind {
+        ResultKind::Calc | ResultKind::Conversion => "Calculator",
+        ResultKind::App => "Applications",
+        ResultKind::File | ResultKind::Folder => "Files",
+        ResultKind::Command => "Commands",
+        ResultKind::Define => "Dictionary",
+        ResultKind::Web => "Web",
+    }
+}
+
 fn is_conv_set(rs: &[SearchResult]) -> bool {
     rs.len() > 1 && rs.iter().all(|r| r.conversion.is_some())
 }

@@ -109,6 +109,12 @@ impl ActionPanel {
         self.buttons.borrow_mut().clear();
 
         for (idx, spec) in specs.iter().enumerate() {
+            if spec.destructive && idx > 0 && !specs[idx - 1].destructive {
+                let sep = gtk::Separator::new(Orientation::Horizontal);
+                sep.add_css_class("hark-action-panel-sep");
+                self.list.append(&sep);
+            }
+
             let btn = Button::new();
             btn.add_css_class("hark-action-panel-row");
             btn.add_css_class("flat");
@@ -137,11 +143,20 @@ impl ActionPanel {
             line.append(&label);
 
             if let Some(keys) = spec.shortcut {
-                let hint = Label::new(Some(keys));
-                hint.add_css_class("hark-action-panel-shortcut");
-                hint.set_halign(Align::End);
-                hint.set_can_target(false);
-                line.append(&hint);
+                let caps = GtkBox::new(Orientation::Horizontal, 3);
+                caps.set_halign(Align::End);
+                caps.set_valign(Align::Center);
+                caps.set_can_target(false);
+                for part in keys.split_whitespace() {
+                    if part.is_empty() {
+                        continue;
+                    }
+                    let cap = Label::new(Some(part));
+                    cap.add_css_class("hark-action-panel-keycap");
+                    cap.set_can_target(false);
+                    caps.append(&cap);
+                }
+                line.append(&caps);
             }
 
             btn.set_child(Some(&line));
