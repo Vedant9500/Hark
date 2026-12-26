@@ -551,10 +551,7 @@ fn is_high_value_path(path_lower: &str, mnt: bool, depth: u16) -> bool {
         }
     }
     // Shallow entries on any mounted volume are high-value (`D:/`-style tops).
-    if mnt && depth <= 2 {
-        return true;
-    }
-    false
+    mnt && depth <= 2
 }
 
 pub(crate) fn should_descend(path: &Path, root: &Path, excludes: &ExcludeSet) -> bool {

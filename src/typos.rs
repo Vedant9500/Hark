@@ -568,10 +568,7 @@ fn near_title_prefix(alias: &str, title: &str) -> bool {
     // Both branches share the query-length budget: a 4-char alias gets 1
     // edit against 5–7-char titles, not a doubled budget (audit P3).
     let tl = tchars.len();
-    if ql + 3 >= tl && levenshtein_chars(&achars, &tchars) <= max_edit_distance(ql) {
-        return true;
-    }
-    false
+    ql + 3 >= tl && levenshtein_chars(&achars, &tchars) <= max_edit_distance(ql)
 }
 
 fn max_edit_distance(len: usize) -> usize {
