@@ -1739,12 +1739,11 @@ fn parse_exif_jpeg_thumbnail(buf: &[u8]) -> Option<Vec<u8>> {
                 None
             };
             if let Some(off) = payload_start {
-                if let Some(rel_start) = seg[off..]
-                    .windows(3)
-                    .position(|w| w == [0xFF, 0xD8, 0xFF])
+                if let Some(rel_start) = seg[off..].windows(3).position(|w| w == [0xFF, 0xD8, 0xFF])
                 {
                     let start = off + rel_start;
-                    if let Some(rel_end) = seg[start + 3..].windows(2).position(|w| w == [0xFF, 0xD9])
+                    if let Some(rel_end) =
+                        seg[start + 3..].windows(2).position(|w| w == [0xFF, 0xD9])
                     {
                         let end = start + 3 + rel_end + 2;
                         let candidate = &seg[start..end];
