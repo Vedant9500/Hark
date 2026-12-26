@@ -170,9 +170,17 @@ pub fn render_with_opacity(
     };
     // Elevated floating-glass pill/circle tokens: calm surface lift + single
     // specular rim + soft drop shadow, without nested wireframe outlines.
-    let (pill_bg, pill_gradient, pill_border, pill_hover_gradient, pill_hover_border, pill_shadow, pill_keycap_bg, _pill_keycap_border) =
-        if is_light {
-            (
+    let (
+        pill_bg,
+        pill_gradient,
+        pill_border,
+        pill_hover_gradient,
+        pill_hover_border,
+        pill_shadow,
+        pill_keycap_bg,
+        _pill_keycap_border,
+    ) = if is_light {
+        (
                 "rgba(255, 255, 255, 0.92)".to_string(),
                 "linear-gradient(to bottom, rgba(255, 255, 255, 0.95), rgba(242, 242, 246, 0.90))",
                 "rgba(0, 0, 0, 0.09)",
@@ -182,10 +190,10 @@ pub fn render_with_opacity(
                 "rgba(0, 0, 0, 0.07)",
                 "transparent",
             )
-        } else {
-            let (r, g, b) = rgb_bytes(&theme.surface_container_high);
-            let lift = |c: u8| -> u8 { c.saturating_add(22) };
-            (
+    } else {
+        let (r, g, b) = rgb_bytes(&theme.surface_container_high);
+        let lift = |c: u8| -> u8 { c.saturating_add(22) };
+        (
                 format!("rgba({}, {}, {}, 0.92)", lift(r), lift(g), lift(b)),
                 "linear-gradient(to bottom, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.02))",
                 "rgba(255, 255, 255, 0.10)",
@@ -195,7 +203,7 @@ pub fn render_with_opacity(
                 "rgba(255, 255, 255, 0.10)",
                 "transparent",
             )
-        };
+    };
     let keycap_bg = if is_light {
         "rgba(0, 0, 0, 0.07)"
     } else {

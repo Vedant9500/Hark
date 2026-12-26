@@ -40,7 +40,10 @@ pub fn prefer_igpu_vulkan() {
     {
         return;
     }
-    let icds = list_vulkan_icds(&[Path::new("/usr/share/vulkan/icd.d"), Path::new("/etc/vulkan/icd.d")]);
+    let icds = list_vulkan_icds(&[
+        Path::new("/usr/share/vulkan/icd.d"),
+        Path::new("/etc/vulkan/icd.d"),
+    ]);
     if let Some(igpu) = select_igpu_icd(&icds) {
         std::env::set_var("VK_DRIVER_FILES", igpu);
         VK_PINNED_BY_HARK.store(true, Ordering::Release);
