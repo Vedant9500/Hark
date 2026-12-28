@@ -326,21 +326,17 @@ impl Launcher {
         body.set_hexpand(true);
         body.set_vexpand(true);
 
-        // Fluid height expansion: body + header separator slide down together
-        // instead of snapping between compact idle and populated results.
+        // Fluid height expansion: `size_anim.glide(...)` already owns the
+        // downward resize curve, so the revealer crossfades rows in place
+        // instead of SlideDown (which competed with the glide and tumbled
+        // rows down from behind the floating header).
         let body_revealer = gtk::Revealer::new();
         body_revealer.add_css_class("hark-body-revealer");
-        body_revealer.set_transition_type(gtk::RevealerTransitionType::SlideDown);
-        body_revealer.set_transition_duration(180);
+        body_revealer.set_transition_type(gtk::RevealerTransitionType::Crossfade);
+        body_revealer.set_transition_duration(160);
         body_revealer.set_hexpand(true);
-        body_revealer.set_vexpand(false);
+        body_revealer.set_vexpand(true);
         body_revealer.set_reveal_child(true);
-        {
-            let body_wrap = GtkBox::new(Orientation::Vertical, 0);
-            body_wrap.append(&header_sep);
-            body_wrap.append(&body);
-            body_revealer.set_child(Some(&body_wrap));
-        }
 
         let list_col = GtkBox::new(Orientation::Vertical, 0);
         list_col.add_css_class("hark-list-col");
@@ -421,14 +417,24 @@ impl Launcher {
         list_col.append(&scroll);
         list_col.append(&empty);
 
-        // Left-pane overlay: list + top/bottom dissolves + floating search bar.
-        // Anchors `header` strictly inside the left column in split mode.
+        // Left-pane overlay: collapsible list + top dissolve + floating search bar.
+        // Anchors `header` strictly inside the left column in split mode while
+        // keeping it visible and focusable when `body_revealer` collapses in compact mode.
+        {
+            let body_wrap = GtkBox::new(Orientation::Vertical, 0);
+            body_wrap.set_hexpand(true);
+            body_wrap.set_vexpand(true);
+            body_wrap.append(&header_sep);
+            body_wrap.append(&list_col);
+            body_revealer.set_child(Some(&body_wrap));
+        }
         let list_overlay = gtk::Overlay::new();
         list_overlay.set_hexpand(true);
         list_overlay.set_vexpand(true);
-        list_overlay.set_child(Some(&list_col));
+        list_overlay.set_child(Some(&body_revealer));
         list_overlay.add_overlay(&results_fade_top);
         list_overlay.add_overlay(&header);
+        list_overlay.set_measure_overlay(&header, true);
 
         // Shared with rows + preview so focus-loss hide is suppressed mid-drag.
         let ignore_focus_loss = Rc::new(Cell::new(false));
@@ -492,11 +498,11 @@ impl Launcher {
         footer_pill.append(&actions_chip);
 
         // Full-bleed stacking order:
-        //   child:  body_revealer ([list_overlay (with header) | sep | preview])
+        //   child:  body ([list_overlay (revealer + header) | sep | preview])
         //   over 1: results_fade_bottom (under footer pills, full width)
         //   over 2: settings_chip (bottom-left glass circle)
         //   over 3: footer_pill (bottom-right glass capsule)
-        search_view.set_child(Some(&body_revealer));
+        search_view.set_child(Some(&body));
         search_view.add_overlay(&results_fade_bottom);
         search_view.add_overlay(&settings_chip);
         search_view.add_overlay(&footer_pill);
@@ -692,9 +698,11 @@ impl Launcher {
                 // forces a window resize on every keystroke (see apply_body_chrome).
                 // Width follows current preview state; the visibility callback
                 // corrects it once the new results select.
+                let was_revealed = body_revealer_c.reveals_child();
+                let query_empty = q.trim().is_empty();
                 apply_body_chrome(
                     ui_compact.get(),
-                    q.trim().is_empty(),
+                    query_empty,
                     preview.is_showing(),
                     &body_c,
                     &body_revealer_c,
@@ -704,6 +712,10 @@ impl Launcher {
                     Some(&shell_c),
                     Some(&size_anim_c),
                 );
+                let expanding_now = !was_revealed
+                    && !query_empty
+                    && !engine.define_should_handle(&q)
+                    && !engine.translate_is_auto_query(&q);
                 let engine = engine.clone();
                 let list = list.clone();
                 let empty = empty.clone();
@@ -730,6 +742,40 @@ impl Launcher {
                 let window_tc = window_c.clone();
                 let shell_tc = shell_c.clone();
                 let size_anim_tc = size_anim_c.clone();
+                // On compact → expanded, populate results on frame 0 so the
+                // crossfade reveals real rows immediately instead of sliding
+                // open blank space for 75 ms before popping rows in.
+                if expanding_now {
+                    refresh_results(
+                        &engine,
+                        &q,
+                        &list,
+                        &row_pool,
+                        &empty,
+                        &results,
+                        &selected,
+                        &footer_action,
+                        &preview,
+                        &deep_gen,
+                        &async_pending,
+                        &search_for_deep,
+                        &drag_session,
+                        &suppress_select,
+                        &ui_icon_size,
+                        &ui_symbolic,
+                        &ui_compact,
+                        &body_c,
+                        &body_revealer_c,
+                        &footer_sep_c,
+                        Some(&scroll_c),
+                        &prev_query_c,
+                        &empty_delay_c,
+                        Some(&window_tc),
+                        Some(&shell_tc),
+                        Some(&size_anim_tc),
+                    );
+                    return;
+                }
                 // Longer settle for auto script paste/IME (not forced `tr …`)
                 // and for define prefixes (each `define b/bl/…` used to spawn
                 // a fetch that queued behind the final term).
@@ -2748,6 +2794,15 @@ fn apply_body_chrome(
     // Compact + idle query → search bar + footer only (no middle body).
     let show_body = !(compact && query_empty);
     let was_shown = body_revealer.reveals_child();
+    if std::env::var_os("HARK_LAYOUT_DEBUG").is_some() {
+        eprintln!(
+            "hark-layout: apply_body_chrome compact={compact} query_empty={query_empty} \
+             preview_open={preview_open} was_shown={was_shown} show_body={show_body} \
+             shell_req={:?} rev_child_revealed={}",
+            shell.map(|s| (s.width_request(), s.height_request())),
+            body_revealer.is_child_revealed(),
+        );
+    }
     footer_sep.set_visible(false);
     if was_shown != show_body {
         // Animated expand/collapse (SlideDown, 150ms) — no 0ms layout snap.
@@ -2755,13 +2810,15 @@ fn apply_body_chrome(
         if show_body {
             body.remove_css_class("hark-body-collapsed");
             body.set_vexpand(true);
+            body_revealer.set_vexpand(true);
             if let Some(s) = scroll {
                 s.set_min_content_height(260);
                 s.set_vexpand(true);
             }
         } else {
             body.add_css_class("hark-body-collapsed");
-            body.set_vexpand(false);
+            body.set_vexpand(true);
+            body_revealer.set_vexpand(false);
             if let Some(s) = scroll {
                 s.set_min_content_height(0);
                 s.set_vexpand(false);
